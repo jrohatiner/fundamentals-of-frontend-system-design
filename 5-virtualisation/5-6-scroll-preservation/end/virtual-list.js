@@ -149,18 +149,22 @@ export class VirtualList {
    */
   #handleIntersection() {
     return (entries) => {
-      if (this.#isLoading) {
+      if (this.#isLoading || this.isLoading) {
         return;
       }
       for (const entry of entries) {
-        if (this.#isLoading) {
+        if (this.#isLoading || this.isLoading) {
           return;
         }
         if (entry.isIntersecting) {
           const id = entry.target.id;
           if (id === "top-observer" && this.start > 0) {
             void this.#handleTopObserver().catch(() => {});
-          } else if (id === "bottom-observer" && this.#hasMore) {
+          } else if (
+            id === "bottom-observer" &&
+            this.#hasMore &&
+            this.hasMore
+          ) {
             void this.#handleBottomObserver().catch(() => {});
           }
         }
@@ -320,7 +324,12 @@ export class VirtualList {
         window.removeEventListener("scroll", this.#onScroll);
       }
       this.#onScroll = () => {
-        if (this.start > 0 && !this.#isLoading && this.pool.length > 0) {
+        if (
+          this.start > 0 &&
+          !this.#isLoading &&
+          !this.isLoading &&
+          this.pool.length > 0
+        ) {
           const topY = +(y(this.pool[0]) ?? 0);
           if ((window.scrollY ?? 0) < topY) {
             void this.#handleTopObserver().catch(() => {});
@@ -336,10 +345,11 @@ export class VirtualList {
    * @returns Promise<void>
    */
   async #handleBottomObserver() {
-    if (!this.#hasMore || this.#isLoading) {
+    if (!this.#hasMore || !this.hasMore || this.#isLoading || this.isLoading) {
       return;
     }
     this.#isLoading = true;
+    this.isLoading = true;
     try {
       const container = getContainer();
       const list = getList();
@@ -386,6 +396,7 @@ export class VirtualList {
         this.#minContainerHeight = syncedHeight;
       }
     } finally {
+      this.isLoading = false;
       this.#isLoading = false;
     }
   }
@@ -395,10 +406,11 @@ export class VirtualList {
    * @returns Promise<void>
    */
   async #handleTopObserver() {
-    if (this.start <= 0 || this.#isLoading) {
+    if (this.start <= 0 || this.#isLoading || this.isLoading) {
       return;
     }
     this.#isLoading = true;
+    this.isLoading = true;
     try {
       const container = getContainer();
       const data = await this.props.getPage(this.start - 1);
@@ -450,6 +462,7 @@ export class VirtualList {
         this.#minContainerHeight = syncedHeight;
       }
     } finally {
+      this.isLoading = false;
       this.#isLoading = false;
     }
   }
