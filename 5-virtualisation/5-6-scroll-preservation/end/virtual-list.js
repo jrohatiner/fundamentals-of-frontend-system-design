@@ -124,9 +124,9 @@ export class VirtualList {
    */
   toHTML() {
     return `<div id="container">
-        <div id="top-observer">Top Observer</div>
+        <div id="top-observer" aria-hidden="true"></div>
         <main id="virtual-list"></main>
-        <div id="bottom-observer">Bottom Observer</div>
+        <div id="bottom-observer" aria-hidden="true"></div>
         </div>`.trim();
   }
 
