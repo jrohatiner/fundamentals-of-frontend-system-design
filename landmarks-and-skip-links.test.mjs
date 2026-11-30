@@ -170,8 +170,22 @@ async function launchHeadlessChrome() {
   const pending = new Map();
   const exceptions = [];
 
+  ws.addEventListener("close", () => {
+    for (const { reject } of pending.values()) {
+      reject(new Error("Chrome DevTools WebSocket closed unexpectedly"));
+    }
+    pending.clear();
+  });
+
   ws.addEventListener("message", (event) => {
     const message = JSON.parse(event.data);
+    if (message.method === "Inspector.targetCrashed") {
+      for (const { reject } of pending.values()) {
+        reject(new Error("Chrome renderer target crashed"));
+      }
+      pending.clear();
+      return;
+    }
     if (message.method === "Runtime.exceptionThrown") {
       exceptions.push(
         message.params?.exceptionDetails?.exception?.description ??
@@ -228,19 +242,34 @@ async function launchHeadlessChrome() {
       windowsVirtualKeyCode,
       nativeVirtualKeyCode: windowsVirtualKeyCode,
     });
+    if (key === "Enter") {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
   }
 
   async function navigate(url) {
     exceptions.length = 0;
-    const loadPromise = new Promise((resolve) => {
+    const loadPromise = new Promise((resolve, reject) => {
+      const onClose = () => {
+        ws.removeEventListener("message", listener);
+        reject(new Error(`WebSocket closed while navigating to ${url}`));
+      };
       const listener = (event) => {
         const msg = JSON.parse(event.data);
+        if (msg.method === "Inspector.targetCrashed") {
+          ws.removeEventListener("message", listener);
+          ws.removeEventListener("close", onClose);
+          reject(new Error(`Renderer crashed while navigating to ${url}`));
+          return;
+        }
         if (msg.method === "Page.loadEventFired") {
           ws.removeEventListener("message", listener);
+          ws.removeEventListener("close", onClose);
           resolve();
         }
       };
       ws.addEventListener("message", listener);
+      ws.addEventListener("close", onClose, { once: true });
     });
     await send("Page.navigate", { url });
     await loadPromise;
@@ -259,6 +288,7 @@ async function launchHeadlessChrome() {
       }
       await new Promise((resolve) => proc.once("exit", resolve));
     }
+    proc.stderr.destroy();
     await rm(userDataDir, {
       recursive: true,
       force: true,
@@ -279,17 +309,23 @@ test("exposes one top-level main#container landmark and working CSS skip links a
   );
 
   const { server, baseUrl } = await startStaticServer(REPO_ROOT);
-  t.after(() => server.close());
+  t.after(() => {
+    server.closeAllConnections?.();
+    server.close();
+  });
 
-  const chrome = await launchHeadlessChrome();
+  let chrome = await launchHeadlessChrome();
+  const initSession = async (instance) => {
+    await instance.send("Page.enable");
+    await instance.send("Runtime.enable");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  };
+  await initSession(chrome);
   t.after(async () => {
     await chrome.cleanup();
   });
 
-  await chrome.send("Page.enable");
-  await chrome.send("Runtime.enable");
-
-  for (const relPath of entrypoints) {
+  const testEntrypoint = async (relPath) => {
     await chrome.navigate(`${baseUrl}/${relPath}`);
     assert.deepEqual(
       chrome.exceptions,
@@ -420,6 +456,9 @@ test("exposes one top-level main#container landmark and working CSS skip links a
     );
 
     await chrome.pressKey("Enter", "Enter", 13);
+    await chrome.evaluate(
+      `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`,
+    );
     const mainFocused = await chrome.evaluate(
       `({ id: document.activeElement?.id, tag: document.activeElement?.tagName })`,
     );
@@ -430,7 +469,7 @@ test("exposes one top-level main#container landmark and working CSS skip links a
     );
 
     if (isCardList) {
-      await chrome.navigate(`${baseUrl}/${relPath}`);
+      await chrome.navigate(`${baseUrl}/${relPath}?pass=2`);
       await chrome.pressKey("Tab", "Tab", 9);
       await chrome.pressKey("Tab", "Tab", 9);
       const secondTab = await chrome.evaluate(`
@@ -456,6 +495,9 @@ test("exposes one top-level main#container landmark and working CSS skip links a
       );
 
       await chrome.pressKey("Enter", "Enter", 13);
+      await chrome.evaluate(
+        `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`,
+      );
       const listEndFocused = await chrome.evaluate(
         `document.activeElement?.id`,
       );
@@ -464,6 +506,26 @@ test("exposes one top-level main#container landmark and working CSS skip links a
         "list-end",
         `${relPath}: Enter must move focus to #list-end`,
       );
+    }
+  };
+
+  for (const relPath of entrypoints) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await testEntrypoint(relPath);
+        break;
+      } catch (err) {
+        if (
+          attempt < 4 &&
+          /crashed|closed/i.test(String(err?.message ?? err))
+        ) {
+          await chrome.cleanup();
+          chrome = await launchHeadlessChrome();
+          await initSession(chrome);
+          continue;
+        }
+        throw err;
+      }
     }
   }
 });
