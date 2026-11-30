@@ -646,14 +646,14 @@ describe("Browser integration: ResizeObserver text scaling, text spacing, and fo
       `document.getElementById('bottom-observer').scrollIntoView()`,
     );
     await waitFor(
-      `[...document.querySelectorAll('.card h3')].some(h => h.textContent.includes('[Entry 20]'))`,
+      `[...document.querySelectorAll('.card .card__title')].some(h => h.textContent.includes('[Entry 20]'))`,
     );
     await waitTwoFrames();
 
     // Type 25 lines in [Entry 19] and focus [Entry 20]
     const focusResult = await evaluate(`(async () => {
-            const card19 = [...document.querySelectorAll('.card')].find(c => c.querySelector('h3').textContent.includes('[Entry 19]'));
-            const card20 = [...document.querySelectorAll('.card')].find(c => c.querySelector('h3').textContent.includes('[Entry 20]'));
+            const card19 = [...document.querySelectorAll('.card')].find(c => c.querySelector('.card__title').textContent.includes('[Entry 19]'));
+            const card20 = [...document.querySelectorAll('.card')].find(c => c.querySelector('.card__title').textContent.includes('[Entry 20]'));
             const editor19 = card19.querySelector('.card__body__content');
             const editor20 = card20.querySelector('.card__body__content');
             editor19.textContent = Array.from({ length: 25 }, (_, i) => 'Line ' + (i + 1)).join('\\n');
@@ -689,7 +689,7 @@ describe("Browser integration: ResizeObserver text scaling, text spacing, and fo
     const spacingOverlap = await evaluate(`(async () => {
             document.documentElement.style.fontSize = '200%';
             const s = document.createElement('style');
-            s.textContent = '* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; } p, h3 { margin-bottom: 2em !important; }';
+            s.textContent = '* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; } p, h2, h3 { margin-bottom: 2em !important; }';
             document.head.appendChild(s);
             await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))));
             const cards = [...document.querySelectorAll('.card')].sort((a, b) => +a.dataset.y - +b.dataset.y);

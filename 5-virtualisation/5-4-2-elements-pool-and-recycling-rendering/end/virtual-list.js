@@ -39,7 +39,6 @@ function getVerticalMargin(element) {
   }
   return 2 * MARGIN;
 }
-
 export class VirtualList {
   #resizeObserver = null;
   #cardSizes = new WeakMap();
@@ -72,11 +71,12 @@ export class VirtualList {
    * @returns {string}
    */
   toHTML() {
-    return `<div id="container">
+    return `<main id="container">
+        <h1>Virtualisation</h1>
         <div id="top-observer">Top Observer</div>
-        <main id="virtual-list"></main>
+        <div id="virtual-list"></div>
         <div id="bottom-observer">Bottom Observer</div>
-        </div>`.trim();
+        </main>`.trim();
   }
 
   /**
