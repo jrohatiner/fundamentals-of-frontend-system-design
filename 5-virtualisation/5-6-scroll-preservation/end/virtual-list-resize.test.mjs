@@ -28,6 +28,8 @@ function createResizeHarness({
   const metrics = {
     layoutDirty: false,
     layoutCalculations: 0,
+    geometryReads: 0,
+    styleReads: 0,
     readsAfterWriteInPhase: 0,
     wroteInCurrentUpdate: false,
   };
@@ -76,6 +78,7 @@ function createResizeHarness({
       this._height = initialCardHeight;
       this._width = 800;
       this.textContent = "";
+      this.rectReads = 0;
     }
 
     set innerHTML(html) {
@@ -122,7 +125,21 @@ function createResizeHarness({
       return child;
     }
 
+    get scrollHeight() {
+      metrics.geometryReads++;
+      if (metrics.wroteInCurrentUpdate) {
+        metrics.readsAfterWriteInPhase++;
+      }
+      if (metrics.layoutDirty) {
+        metrics.layoutCalculations++;
+        metrics.layoutDirty = false;
+      }
+      return 5000;
+    }
+
     getBoundingClientRect() {
+      this.rectReads++;
+      metrics.geometryReads++;
       if (metrics.wroteInCurrentUpdate) {
         metrics.readsAfterWriteInPhase++;
       }
@@ -163,6 +180,7 @@ function createResizeHarness({
     },
   };
   globalThis.getComputedStyle = () => {
+    metrics.styleReads++;
     if (metrics.wroteInCurrentUpdate) {
       metrics.readsAfterWriteInPhase++;
     }
@@ -197,6 +215,8 @@ function createResizeHarness({
   const resetPhaseMetrics = () => {
     metrics.layoutDirty = true;
     metrics.layoutCalculations = 0;
+    metrics.geometryReads = 0;
+    metrics.styleReads = 0;
     metrics.readsAfterWriteInPhase = 0;
     metrics.wroteInCurrentUpdate = false;
   };
@@ -211,6 +231,7 @@ function createResizeHarness({
   };
 
   const triggerScroll = async (direction) => {
+    resetPhaseMetrics();
     const target = elementsById.get(
       direction === "down" ? "bottom-observer" : "top-observer",
     );
@@ -330,8 +351,49 @@ describe("VirtualList dynamic ResizeObserver offset recalculation", () => {
     list.render();
 
     await env.triggerScroll("down"); // Page 0 (0..4)
+    assert.equal(env.metrics.readsAfterWriteInPhase, 0);
+    assert.equal(env.metrics.layoutCalculations, 1);
+    assert.equal(
+      env.metrics.geometryReads,
+      7,
+      "Page 0 should measure 5 new cards and 2 observers",
+    );
+    assert.equal(env.metrics.styleReads, 1);
+
     await env.triggerScroll("down"); // Page 1 (0..9, pool full at 10)
+    assert.equal(env.metrics.readsAfterWriteInPhase, 0);
+    assert.equal(env.metrics.layoutCalculations, 1);
+    assert.equal(
+      env.metrics.geometryReads,
+      5,
+      "Page 1 should reuse cached card and observer heights and measure only 5 new cards",
+    );
+    assert.equal(
+      env.metrics.styleReads,
+      0,
+      "Page 1 should reuse cached vertical margin",
+    );
+    assert.ok(list.pool.slice(0, 5).every((el) => el.rectReads === 1));
+
+    for (const el of list.pool) {
+      el.rectReads = 0;
+    }
     await env.triggerScroll("down"); // Page 2 (recycled -> pool holds 5..14, start = 1)
+    assert.equal(env.metrics.readsAfterWriteInPhase, 0);
+    assert.equal(env.metrics.layoutCalculations, 1);
+    assert.equal(
+      env.metrics.geometryReads,
+      5,
+      "Page 2 recycle should measure only 5 dirty recycled cards",
+    );
+    assert.ok(
+      list.pool.slice(0, 5).every((el) => el.rectReads === 0),
+      "Unchanged cards must reuse cached heights without DOM reads",
+    );
+    assert.ok(
+      list.pool.slice(5).every((el) => el.rectReads === 1),
+      "Recycled cards must perform fresh height reads",
+    );
 
     const statsAfterRecycle = env.getResizeStats();
     assert.equal(
@@ -404,6 +466,7 @@ describe("VirtualList dynamic ResizeObserver offset recalculation", () => {
       const pages = [
         Array.from({ length: 4 }, (_, i) => ({ title: `Item ${i}` })),
         Array.from({ length: 4 }, (_, i) => ({ title: `Item ${i + 4}` })),
+        Array.from({ length: 4 }, (_, i) => ({ title: `Item ${i + 8}` })),
       ];
       const list = new ListClass(globalThis.document.body, {
         getPage: async (p) => pages[p] ?? [],
@@ -419,7 +482,17 @@ describe("VirtualList dynamic ResizeObserver offset recalculation", () => {
       });
       list.render();
       await env.triggerScroll("down");
+      assert.equal(env.metrics.readsAfterWriteInPhase, 0);
+      assert.equal(env.metrics.geometryReads, 4);
+
       await env.triggerScroll("down");
+      assert.equal(env.metrics.readsAfterWriteInPhase, 0);
+      assert.equal(
+        env.metrics.geometryReads,
+        4,
+        "Page 1 should reuse cached anchor height and measure only 4 new cards",
+      );
+      assert.equal(env.metrics.styleReads, 0);
 
       // Expand card 2 from 180px to 500px
       list.pool[2]._height = 500;
@@ -437,6 +510,15 @@ describe("VirtualList dynamic ResizeObserver offset recalculation", () => {
           "Adjacent cards must maintain exact non-overlapping margin separation",
         );
       }
+
+      // Recycle downward to Page 2: unchanged cards reuse cached heights (including expanded 500px card), recycled cards read fresh heights
+      for (const el of list.pool) {
+        el.rectReads = 0;
+      }
+      await env.triggerScroll("down");
+      assert.equal(env.metrics.readsAfterWriteInPhase, 0);
+      assert.ok(list.pool.slice(0, 4).every((el) => el.rectReads === 0));
+      assert.ok(list.pool.slice(4).every((el) => el.rectReads === 1));
     }
   });
 });

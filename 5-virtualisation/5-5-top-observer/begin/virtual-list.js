@@ -51,6 +51,10 @@ export class VirtualList {
   #resizeObserver = null;
   #cardSizes = new WeakMap();
   #rafId = null;
+  #observers = null;
+  #cachedMargin = null;
+  #topObserverY = null;
+  #bottomObserverY = null;
 
   /**
    * @param root {HTMLElement}
@@ -92,8 +96,43 @@ export class VirtualList {
    * @returns void
    */
   render() {
+    this.#cardSizes = new WeakMap();
+    this.#cachedMargin = null;
+    this.#topObserverY = null;
+    this.#bottomObserverY = null;
     this.root.innerHTML = this.toHTML();
+    this.#observers = getObservers();
     this.#effect();
+  }
+
+  #getObservers() {
+    if (this.#observers?.[0] && this.#observers?.[1]) {
+      return this.#observers;
+    }
+    this.#observers = getObservers();
+    return this.#observers;
+  }
+
+  #getCardHeight(el) {
+    const cached = this.#cardSizes.get(el);
+    if (cached && !cached.dirty && typeof cached.blockSize === "number") {
+      return cached.blockSize;
+    }
+    const rect = el.getBoundingClientRect();
+    if (cached) {
+      cached.inlineSize = rect.width;
+      cached.blockSize = rect.height;
+      cached.dirty = false;
+    } else {
+      this.#cardSizes.set(el, {
+        inlineSize: rect.width,
+        blockSize: rect.height,
+        dirty: false,
+        y: undefined,
+        transformedY: undefined,
+      });
+    }
+    return rect.height;
   }
 
   /**
@@ -101,7 +140,7 @@ export class VirtualList {
    * @returns void
    */
   #effect() {
-    intersectionObserver(getObservers(), this.#handleIntersection(), {});
+    intersectionObserver(this.#getObservers(), this.#handleIntersection(), {});
     this.#resizeObserver = resizeObserver(this.pool, this.#handleResize());
   }
 
@@ -122,18 +161,34 @@ export class VirtualList {
           const prev = this.#cardSizes.get(entry.target);
           if (
             !prev ||
+            typeof prev.blockSize !== "number" ||
+            typeof prev.inlineSize !== "number" ||
             Math.abs(prev.blockSize - blockSize) > 0.01 ||
             Math.abs(prev.inlineSize - inlineSize) > 0.01
           ) {
-            this.#cardSizes.set(entry.target, { inlineSize, blockSize });
+            if (prev) {
+              prev.inlineSize = inlineSize;
+              prev.blockSize = blockSize;
+            } else {
+              this.#cardSizes.set(entry.target, {
+                inlineSize,
+                blockSize,
+                dirty: false,
+                y: undefined,
+                transformedY: undefined,
+              });
+            }
             changed = true;
           }
         } else {
           changed = true;
         }
       }
-      if (changed && this.pool.length > 0) {
-        this.#scheduleOffsetRecalculation();
+      if (changed) {
+        this.#cachedMargin = null;
+        if (this.pool.length > 0) {
+          this.#scheduleOffsetRecalculation();
+        }
       }
     };
   }
@@ -161,16 +216,24 @@ export class VirtualList {
    * @return {void}
    */
   #recalculateOffsets() {
-    if (this.pool.length === 0) {
+    const poolLength = this.pool.length;
+    if (poolLength === 0) {
       return;
     }
-    const currentYValues = this.pool.map((el) => {
-      const currentY = y(el);
-      return currentY == null ? null : +currentY;
-    });
+    const currentYValues = new Array(poolLength);
+    for (let i = 0; i < poolLength; i++) {
+      const el = this.pool[i];
+      const cached = this.#cardSizes.get(el);
+      if (cached && cached.y !== undefined) {
+        currentYValues[i] = cached.y;
+      } else {
+        const currentY = y(el);
+        currentYValues[i] = currentY == null ? null : +currentY;
+      }
+    }
     let positionedCount = 0;
     while (
-      positionedCount < this.pool.length &&
+      positionedCount < poolLength &&
       currentYValues[positionedCount] != null
     ) {
       positionedCount++;
@@ -179,18 +242,30 @@ export class VirtualList {
       return;
     }
 
-    const [topObserver, bottomObserver] = getObservers();
+    const [topObserver, bottomObserver] = this.#getObservers();
 
     // Phase 1: Batch all DOM geometry and computed style reads before any writes
     const verticalMargin = getVerticalMargin(this.pool[0]);
+    this.#cachedMargin = verticalMargin;
     const heights = new Array(positionedCount);
     for (let i = 0; i < positionedCount; i++) {
-      const rect = this.pool[i].getBoundingClientRect();
+      const el = this.pool[i];
+      const rect = el.getBoundingClientRect();
       heights[i] = rect.height;
-      this.#cardSizes.set(this.pool[i], {
-        inlineSize: rect.width,
-        blockSize: rect.height,
-      });
+      const cached = this.#cardSizes.get(el);
+      if (cached) {
+        cached.inlineSize = rect.width;
+        cached.blockSize = rect.height;
+        cached.dirty = false;
+      } else {
+        this.#cardSizes.set(el, {
+          inlineSize: rect.width,
+          blockSize: rect.height,
+          dirty: false,
+          y: currentYValues[i],
+          transformedY: undefined,
+        });
+      }
     }
 
     // Phase 2: Compute target vertical positions in memory
@@ -207,15 +282,23 @@ export class VirtualList {
     for (let i = 0; i < positionedCount; i++) {
       if (Math.abs(currentYValues[i] - targetY[i]) > 0.01) {
         const current = this.pool[i];
-        y(current, targetY[i]);
-        current.style.transform = `translateY(${targetY[i]}px)`;
+        const nextY = targetY[i];
+        y(current, nextY);
+        current.style.transform = `translateY(${nextY}px)`;
+        const cached = this.#cardSizes.get(current);
+        if (cached) {
+          cached.y = nextY;
+          cached.transformedY = nextY;
+        }
       }
     }
-    if (topObserver) {
+    if (topObserver && this.#topObserverY !== targetY[0]) {
       topObserver.style.transform = `translateY(${targetY[0]}px)`;
+      this.#topObserverY = targetY[0];
     }
-    if (bottomObserver) {
+    if (bottomObserver && this.#bottomObserverY !== bottomObserverY) {
       bottomObserver.style.transform = `translateY(${bottomObserverY}px)`;
+      this.#bottomObserverY = bottomObserverY;
     }
   }
 
@@ -282,44 +365,49 @@ export class VirtualList {
    * @return {void}
    */
   #updateElement(direction) {
-    if (this.pool.length === 0) {
+    const poolLength = this.pool.length;
+    if (poolLength === 0) {
       return;
     }
-    const [topObserver, bottomObserver] = getObservers();
-    const yValues = this.pool.map((el) => {
-      const currentY = y(el);
-      return currentY == null ? null : +currentY;
-    });
-    const shouldTransform = this.pool.map((el) => Boolean(el.style.transform));
+    const [topObserver, bottomObserver] = this.#getObservers();
+    const yValues = new Array(poolLength);
+    const shouldTransform = new Array(poolLength);
+    for (let i = 0; i < poolLength; i++) {
+      const el = this.pool[i];
+      const cached = this.#cardSizes.get(el);
+      if (cached && cached.y !== undefined) {
+        yValues[i] = cached.y;
+      } else {
+        const currentY = y(el);
+        yValues[i] = currentY == null ? null : +currentY;
+      }
+      if (cached && cached.transformedY !== undefined) {
+        shouldTransform[i] = cached.transformedY !== null;
+      } else {
+        shouldTransform[i] = Boolean(el.style.transform);
+      }
+    }
 
-    const lastIndex = this.pool.length - 1;
-    const recycledStart = this.pool.length - this.props.pageSize;
+    const lastIndex = poolLength - 1;
+    const recycledStart = poolLength - this.props.pageSize;
     const isPoolFull =
-      this.pool.length >= this.poolLimit &&
+      poolLength >= this.poolLimit &&
       recycledStart > 0 &&
       yValues[recycledStart - 1] != null;
 
     const start = isPoolFull ? recycledStart : 0;
-    const end = this.pool.length;
+    const end = poolLength;
 
     // Phase 1: Batch DOM geometry reads before any style or attribute mutations
-    const verticalMargin = getVerticalMargin(this.pool[0]);
-    const heights = new Array(this.pool.length);
+    const verticalMargin =
+      this.#cachedMargin ??
+      (this.#cachedMargin = getVerticalMargin(this.pool[0]));
+    const heights = new Array(poolLength);
     for (let i = Math.max(0, start - 1); i < end; i++) {
-      const rect = this.pool[i].getBoundingClientRect();
-      heights[i] = rect.height;
-      this.#cardSizes.set(this.pool[i], {
-        inlineSize: rect.width,
-        blockSize: rect.height,
-      });
+      heights[i] = this.#getCardHeight(this.pool[i]);
     }
     if (heights[lastIndex] === undefined) {
-      const rect = this.pool[lastIndex].getBoundingClientRect();
-      heights[lastIndex] = rect.height;
-      this.#cardSizes.set(this.pool[lastIndex], {
-        inlineSize: rect.width,
-        blockSize: rect.height,
-      });
+      heights[lastIndex] = this.#getCardHeight(this.pool[lastIndex]);
     }
 
     // Phase 2: Compute target vertical positions in memory
@@ -336,16 +424,42 @@ export class VirtualList {
     for (let i = start; i < end; i++) {
       const current = this.pool[i];
       const yPos = yValues[i];
-      y(current, yPos);
+      let cached = this.#cardSizes.get(current);
+      if (!cached) {
+        cached = {
+          inlineSize: undefined,
+          blockSize: undefined,
+          dirty: false,
+          y: undefined,
+          transformedY: undefined,
+        };
+        this.#cardSizes.set(current, cached);
+      }
+      if (cached.y !== yPos) {
+        y(current, yPos);
+        cached.y = yPos;
+      }
       if (shouldTransform[i]) {
-        current.style.transform = `translateY(${yPos}px)`;
+        if (cached.transformedY !== yPos) {
+          current.style.transform = `translateY(${yPos}px)`;
+          cached.transformedY = yPos;
+        }
+      } else if (cached.transformedY === undefined) {
+        cached.transformedY = null;
       }
     }
 
-    topObserver.style.transform = `translateY(${yValues[0]}px)`;
+    const topY = yValues[0];
+    if (topObserver && this.#topObserverY !== topY) {
+      topObserver.style.transform = `translateY(${topY}px)`;
+      this.#topObserverY = topY;
+    }
     const bottomObserverY =
       yValues[lastIndex] + heights[lastIndex] + verticalMargin;
-    bottomObserver.style.transform = `translateY(${bottomObserverY}px)`;
+    if (bottomObserver && this.#bottomObserverY !== bottomObserverY) {
+      bottomObserver.style.transform = `translateY(${bottomObserverY}px)`;
+      this.#bottomObserverY = bottomObserverY;
+    }
   }
 
   /**
@@ -353,7 +467,14 @@ export class VirtualList {
    */
   #updateData(elements, data) {
     for (let i = 0; i < elements.length; i++) {
-      this.props.updateTemplate(elements[i], data[i]);
+      const el = elements[i];
+      this.props.updateTemplate(el, data[i]);
+      const cached = this.#cardSizes.get(el);
+      if (cached) {
+        cached.dirty = true;
+      } else {
+        this.#cardSizes.set(el, { dirty: true });
+      }
     }
   }
 }

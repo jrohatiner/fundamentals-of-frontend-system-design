@@ -24,6 +24,7 @@ function createDOMEnvironment({ heightForDatum = () => 200 } = {}) {
 
   class MockStyle {
     #transform = "";
+    #minHeight = "";
     #height = "";
     #owner;
 
@@ -47,6 +48,16 @@ function createDOMEnvironment({ heightForDatum = () => 200 } = {}) {
       });
     }
 
+    get minHeight() {
+      return this.#minHeight;
+    }
+
+    set minHeight(value) {
+      this.#minHeight = String(value);
+      metrics.layoutDirty = true;
+      metrics.wroteInCurrentUpdate = true;
+    }
+
     get height() {
       return this.#height;
     }
@@ -54,6 +65,7 @@ function createDOMEnvironment({ heightForDatum = () => 200 } = {}) {
     set height(value) {
       this.#height = String(value);
       metrics.layoutDirty = true;
+      metrics.wroteInCurrentUpdate = true;
     }
   }
 
@@ -68,6 +80,7 @@ function createDOMEnvironment({ heightForDatum = () => 200 } = {}) {
       this._textContent = "";
       this.transformWrites = 0;
       this.dataYWrites = 0;
+      this.rectReads = 0;
     }
 
     get textContent() {
@@ -102,9 +115,18 @@ function createDOMEnvironment({ heightForDatum = () => 200 } = {}) {
     }
 
     get scrollHeight() {
+      metrics.geometryReads++;
+      if (metrics.wroteInCurrentUpdate) {
+        metrics.readsAfterWriteInPhase++;
+      }
       if (metrics.layoutDirty) {
+        metrics.layoutCalculations++;
         metrics.layoutDirty = false;
       }
+      metrics.operationLog.push({
+        type: "read-scroll-height",
+        id: this.id || this.tagName,
+      });
       return 5000;
     }
 
@@ -136,6 +158,7 @@ function createDOMEnvironment({ heightForDatum = () => 200 } = {}) {
     }
 
     getBoundingClientRect() {
+      this.rectReads++;
       metrics.geometryReads++;
       if (metrics.wroteInCurrentUpdate) {
         metrics.readsAfterWriteInPhase++;
@@ -273,6 +296,16 @@ describe("VirtualList.#updateElement layout batching and scoped positioning", ()
       0,
       "Should perform 0 geometry reads after writes",
     );
+    assert.equal(
+      env.metrics.geometryReads,
+      12,
+      "Initial load should measure 10 uncached cards and 2 observers without reading scrollHeight",
+    );
+    assert.equal(
+      env.metrics.operationLog.some((op) => op.type === "read-scroll-height"),
+      false,
+      "Should never read container.scrollHeight",
+    );
 
     // Second page (Page 1: pool 10 -> 20, reaches poolLimit)
     await env.triggerScroll("down");
@@ -285,6 +318,11 @@ describe("VirtualList.#updateElement layout batching and scoped positioning", ()
       env.metrics.readsAfterWriteInPhase,
       0,
       "Should perform 0 geometry reads after writes",
+    );
+    assert.equal(
+      env.metrics.geometryReads,
+      10,
+      "Second page load should reuse cached card and observer heights and measure only 10 new cards",
     );
 
     // Recycled downward scroll (Page 2: pool full at 20)
@@ -299,6 +337,11 @@ describe("VirtualList.#updateElement layout batching and scoped positioning", ()
       0,
       "Downward recycle should perform 0 geometry reads after writes",
     );
+    assert.equal(
+      env.metrics.geometryReads,
+      10,
+      "Downward recycle should reuse cached unchanged card heights and measure only 10 dirty recycled cards",
+    );
 
     // Recycled upward scroll (back to Page 0)
     await env.triggerScroll("up");
@@ -311,6 +354,11 @@ describe("VirtualList.#updateElement layout batching and scoped positioning", ()
       env.metrics.readsAfterWriteInPhase,
       0,
       "Upward recycle should perform 0 geometry reads after writes",
+    );
+    assert.equal(
+      env.metrics.geometryReads,
+      10,
+      "Upward recycle should measure 10 dirty recycled cards and reuse cached unchanged heights",
     );
   });
 
@@ -330,16 +378,22 @@ describe("VirtualList.#updateElement layout batching and scoped positioning", ()
     assert.equal(list.pool[0].getAttribute("data-y"), "0");
     assert.equal(list.pool[0].style.transform, "");
 
-    // Reset element write counters before loading Page 1
+    // Reset element read/write counters before loading Page 1
     for (const el of list.pool) {
       el.transformWrites = 0;
       el.dataYWrites = 0;
+      el.rectReads = 0;
     }
 
     await env.triggerScroll("down");
     assert.equal(list.pool.length, 20);
-    // Existing elements 0..9 should not be rewritten when Page 1 fills the pool
+    // Existing elements 0..9 should use cached heights and not be rewritten when Page 1 fills the pool
     for (let i = 0; i < 10; i++) {
+      assert.equal(
+        list.pool[i].rectReads,
+        0,
+        `Unchanged element ${i} should reuse cached height on Page 1`,
+      );
       assert.equal(
         list.pool[i].dataYWrites,
         0,
@@ -353,6 +407,11 @@ describe("VirtualList.#updateElement layout batching and scoped positioning", ()
     }
     for (let i = 10; i < 20; i++) {
       assert.equal(
+        list.pool[i].rectReads,
+        1,
+        `New element ${i} should read getBoundingClientRect once on Page 1`,
+      );
+      assert.equal(
         list.pool[i].dataYWrites,
         1,
         `New element ${i} should set data-y once`,
@@ -364,15 +423,21 @@ describe("VirtualList.#updateElement layout batching and scoped positioning", ()
       );
     }
 
-    // Reset element write counters before recycling on Page 2
+    // Reset element read/write counters before recycling on Page 2
     for (const el of list.pool) {
       el.transformWrites = 0;
       el.dataYWrites = 0;
+      el.rectReads = 0;
     }
 
     await env.triggerScroll("down");
     // After recycling: indices 0..9 are unchanged (Page 1), indices 10..19 are recycled (Page 2)
     for (let i = 0; i < 10; i++) {
+      assert.equal(
+        list.pool[i].rectReads,
+        0,
+        `Unchanged element ${i} should reuse cached height during downward recycle`,
+      );
       assert.equal(
         list.pool[i].dataYWrites,
         0,
@@ -385,6 +450,11 @@ describe("VirtualList.#updateElement layout batching and scoped positioning", ()
       );
     }
     for (let i = 10; i < 20; i++) {
+      assert.equal(
+        list.pool[i].rectReads,
+        1,
+        `Recycled element ${i} should perform a fresh height read after #updateData`,
+      );
       assert.equal(
         list.pool[i].dataYWrites,
         1,

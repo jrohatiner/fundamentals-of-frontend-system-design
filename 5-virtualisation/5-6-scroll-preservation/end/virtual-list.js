@@ -13,19 +13,6 @@ function getContainer() {
   return document.getElementById("container");
 }
 
-function syncContainerHeight(container) {
-  if (!container || !("scrollHeight" in container)) {
-    return 0;
-  }
-  container.style.minHeight = "";
-  container.style.height = "";
-  const scrollHeight = container.scrollHeight;
-  const nextHeight = `${scrollHeight}px`;
-  container.style.height = nextHeight;
-  container.style.minHeight = nextHeight;
-  return scrollHeight;
-}
-
 function adjustWindowScroll(scrollDelta) {
   if (!scrollDelta || typeof window === "undefined") {
     return;
@@ -75,7 +62,13 @@ export class VirtualList {
   #resizeObserver = null;
   #cardSizes = new WeakMap();
   #rafId = null;
-  #minContainerHeight = 0;
+  #appliedContainerHeight = 0;
+  #container = null;
+  #observers = null;
+  #cachedMargin = null;
+  #observerHeights = null;
+  #topObserverY = null;
+  #bottomObserverY = null;
 
   get hasMore() {
     return this.#hasMore;
@@ -138,9 +131,53 @@ export class VirtualList {
   render() {
     this.#hasMore = true;
     this.#isLoading = false;
-    this.#minContainerHeight = 0;
+    this.#appliedContainerHeight = 0;
+    this.#cardSizes = new WeakMap();
+    this.#cachedMargin = null;
+    this.#observerHeights = null;
+    this.#topObserverY = null;
+    this.#bottomObserverY = null;
     this.root.innerHTML = this.toHTML();
+    this.#container = getContainer();
+    this.#observers = getObservers();
     this.#effect();
+  }
+
+  #getContainer() {
+    if (!this.#container) {
+      this.#container = getContainer();
+    }
+    return this.#container;
+  }
+
+  #getObservers() {
+    if (this.#observers?.[0] && this.#observers?.[1]) {
+      return this.#observers;
+    }
+    this.#observers = getObservers();
+    return this.#observers;
+  }
+
+  #getCardHeight(el) {
+    const cached = this.#cardSizes.get(el);
+    if (cached && !cached.dirty && typeof cached.blockSize === "number") {
+      return cached.blockSize;
+    }
+    const rect = el.getBoundingClientRect();
+    if (cached) {
+      cached.inlineSize = rect.width;
+      cached.blockSize = rect.height;
+      cached.dirty = false;
+    } else {
+      this.#cardSizes.set(el, {
+        inlineSize: rect.width,
+        blockSize: rect.height,
+        dirty: false,
+        y: undefined,
+        transformedY: undefined,
+      });
+    }
+    return rect.height;
   }
 
   /**
@@ -185,18 +222,35 @@ export class VirtualList {
           const prev = this.#cardSizes.get(entry.target);
           if (
             !prev ||
+            typeof prev.blockSize !== "number" ||
+            typeof prev.inlineSize !== "number" ||
             Math.abs(prev.blockSize - blockSize) > 0.01 ||
             Math.abs(prev.inlineSize - inlineSize) > 0.01
           ) {
-            this.#cardSizes.set(entry.target, { inlineSize, blockSize });
+            if (prev) {
+              prev.inlineSize = inlineSize;
+              prev.blockSize = blockSize;
+            } else {
+              this.#cardSizes.set(entry.target, {
+                inlineSize,
+                blockSize,
+                dirty: false,
+                y: undefined,
+                transformedY: undefined,
+              });
+            }
             changed = true;
           }
         } else {
           changed = true;
         }
       }
-      if (changed && this.pool.length > 0) {
-        this.#scheduleOffsetRecalculation();
+      if (changed) {
+        this.#cachedMargin = null;
+        this.#observerHeights = null;
+        if (this.pool.length > 0) {
+          this.#scheduleOffsetRecalculation();
+        }
       }
     };
   }
@@ -220,21 +274,29 @@ export class VirtualList {
   }
 
   /**
-   * Recalculates card and observer translateY offsets and grows #container min-height
+   * Recalculates card and observer translateY offsets and updates #container height
    * while batching all geometry reads before DOM writes.
    * @return {void}
    */
   #recalculateOffsets() {
-    if (this.pool.length === 0) {
+    const poolLength = this.pool.length;
+    if (poolLength === 0) {
       return;
     }
-    const currentYValues = this.pool.map((el) => {
-      const currentY = y(el);
-      return currentY == null ? null : +currentY;
-    });
+    const currentYValues = new Array(poolLength);
+    for (let i = 0; i < poolLength; i++) {
+      const el = this.pool[i];
+      const cached = this.#cardSizes.get(el);
+      if (cached && cached.y !== undefined) {
+        currentYValues[i] = cached.y;
+      } else {
+        const currentY = y(el);
+        currentYValues[i] = currentY == null ? null : +currentY;
+      }
+    }
     let positionedCount = 0;
     while (
-      positionedCount < this.pool.length &&
+      positionedCount < poolLength &&
       currentYValues[positionedCount] != null
     ) {
       positionedCount++;
@@ -243,19 +305,31 @@ export class VirtualList {
       return;
     }
 
-    const container = getContainer();
-    const [topObserver, bottomObserver] = getObservers();
+    const container = this.#getContainer();
+    const [topObserver, bottomObserver] = this.#getObservers();
 
     // Phase 1: Batch all DOM geometry and computed style reads before any writes
     const verticalMargin = getVerticalMargin(this.pool[0]);
+    this.#cachedMargin = verticalMargin;
     const heights = new Array(positionedCount);
     for (let i = 0; i < positionedCount; i++) {
-      const rect = this.pool[i].getBoundingClientRect();
+      const el = this.pool[i];
+      const rect = el.getBoundingClientRect();
       heights[i] = rect.height;
-      this.#cardSizes.set(this.pool[i], {
-        inlineSize: rect.width,
-        blockSize: rect.height,
-      });
+      const cached = this.#cardSizes.get(el);
+      if (cached) {
+        cached.inlineSize = rect.width;
+        cached.blockSize = rect.height;
+        cached.dirty = false;
+      } else {
+        this.#cardSizes.set(el, {
+          inlineSize: rect.width,
+          blockSize: rect.height,
+          dirty: false,
+          y: currentYValues[i],
+          transformedY: undefined,
+        });
+      }
     }
     const topObserverHeight = topObserver
       ? topObserver.getBoundingClientRect().height
@@ -263,6 +337,10 @@ export class VirtualList {
     const bottomObserverHeight = bottomObserver
       ? bottomObserver.getBoundingClientRect().height
       : 0;
+    this.#observerHeights = {
+      top: topObserverHeight,
+      bottom: bottomObserverHeight,
+    };
 
     // Phase 2: Compute target vertical positions in memory
     const targetY = new Array(positionedCount);
@@ -276,26 +354,37 @@ export class VirtualList {
     const requiredHeight =
       topObserverHeight + bottomObserverY + bottomObserverHeight;
 
-    // Phase 3: Batch DOM attribute, transform, and min-height writes
+    // Phase 3: Batch DOM attribute, transform, and container height writes
     for (let i = 0; i < positionedCount; i++) {
       if (Math.abs(currentYValues[i] - targetY[i]) > 0.01) {
         const current = this.pool[i];
-        y(current, targetY[i]);
-        current.style.transform = `translateY(${targetY[i]}px)`;
+        const nextY = targetY[i];
+        y(current, nextY);
+        current.style.transform = `translateY(${nextY}px)`;
+        const cached = this.#cardSizes.get(current);
+        if (cached) {
+          cached.y = nextY;
+          cached.transformedY = nextY;
+        }
       }
     }
-    if (topObserver) {
+    if (topObserver && this.#topObserverY !== targetY[0]) {
       topObserver.style.transform = `translateY(${targetY[0]}px)`;
+      this.#topObserverY = targetY[0];
     }
-    if (bottomObserver) {
+    if (bottomObserver && this.#bottomObserverY !== bottomObserverY) {
       bottomObserver.style.transform = `translateY(${bottomObserverY}px)`;
+      this.#bottomObserverY = bottomObserverY;
     }
-    if (container && requiredHeight > this.#minContainerHeight) {
-      this.#minContainerHeight = requiredHeight;
-      container.style.minHeight = `${this.#minContainerHeight}px`;
-      if (container.style.height) {
-        container.style.height = `${this.#minContainerHeight}px`;
-      }
+    const shouldUpdateHeight =
+      positionedCount === poolLength
+        ? requiredHeight !== this.#appliedContainerHeight
+        : requiredHeight > this.#appliedContainerHeight;
+    if (container && shouldUpdateHeight) {
+      this.#appliedContainerHeight = requiredHeight;
+      const nextHeight = `${requiredHeight}px`;
+      container.style.minHeight = nextHeight;
+      container.style.height = nextHeight;
     }
   }
 
@@ -306,7 +395,7 @@ export class VirtualList {
   #effect() {
     this.observer?.disconnect?.();
     this.observer = intersectionObserver(
-      getObservers(),
+      this.#getObservers(),
       this.#handleIntersection(),
       {},
     );
@@ -321,7 +410,8 @@ export class VirtualList {
       }
       this.#onScroll = () => {
         if (this.start > 0 && !this.#isLoading && this.pool.length > 0) {
-          const topY = +(y(this.pool[0]) ?? 0);
+          const first = this.pool[0];
+          const topY = this.#cardSizes.get(first)?.y ?? +(y(first) ?? 0);
           if ((window.scrollY ?? 0) < topY) {
             void this.#handleTopObserver().catch(() => {});
           }
@@ -341,12 +431,11 @@ export class VirtualList {
     }
     this.#isLoading = true;
     try {
-      const container = getContainer();
       const list = getList();
       const data = await this.props.getPage(this.end);
       if (!Array.isArray(data) || data.length === 0) {
         this.#hasMore = false;
-        const [, bottomObserver] = getObservers();
+        const [, bottomObserver] = this.#getObservers();
         if (bottomObserver) {
           this.observer?.unobserve?.(bottomObserver);
         }
@@ -354,7 +443,7 @@ export class VirtualList {
       }
       if (data.length < this.props.pageSize) {
         this.#hasMore = false;
-        const [, bottomObserver] = getObservers();
+        const [, bottomObserver] = this.#getObservers();
         if (bottomObserver) {
           this.observer?.unobserve?.(bottomObserver);
         }
@@ -381,10 +470,6 @@ export class VirtualList {
         this.start++;
       }
       this.#updateElement("down");
-      const syncedHeight = syncContainerHeight(container);
-      if (syncedHeight > 0) {
-        this.#minContainerHeight = syncedHeight;
-      }
     } finally {
       this.#isLoading = false;
     }
@@ -400,7 +485,6 @@ export class VirtualList {
     }
     this.#isLoading = true;
     try {
-      const container = getContainer();
       const data = await this.props.getPage(this.start - 1);
       if (!Array.isArray(data) || data.length === 0) {
         return;
@@ -423,31 +507,19 @@ export class VirtualList {
       const wasExhausted = !this.#hasMore;
       this.#hasMore = true;
       if (wasExhausted) {
-        const [, bottomObserver] = getObservers();
+        const [, bottomObserver] = this.#getObservers();
         if (bottomObserver) {
           this.observer?.observe?.(bottomObserver);
         }
       }
 
-      let syncedHeight = 0;
       if (typeof window !== "undefined") {
         const currentScrollY = window.scrollY ?? 0;
         const targetScrollY = Math.max(topY, currentScrollY + anchorDelta);
         const scrollDelta = targetScrollY - currentScrollY;
-        if (scrollDelta > 0) {
-          syncedHeight = syncContainerHeight(container);
+        if (scrollDelta !== 0) {
           adjustWindowScroll(scrollDelta);
-        } else {
-          if (scrollDelta < 0) {
-            adjustWindowScroll(scrollDelta);
-          }
-          syncedHeight = syncContainerHeight(container);
         }
-      } else {
-        syncedHeight = syncContainerHeight(container);
-      }
-      if (syncedHeight > 0) {
-        this.#minContainerHeight = syncedHeight;
       }
     } finally {
       this.#isLoading = false;
@@ -493,21 +565,34 @@ export class VirtualList {
    * @return {{ prependedHeight: number, anchorDelta: number, topY: number }}
    */
   #updateElement(direction, count = this.props.pageSize) {
-    if (this.pool.length === 0) {
+    const poolLength = this.pool.length;
+    if (poolLength === 0) {
       return { prependedHeight: 0, anchorDelta: 0, topY: 0 };
     }
-    const container = getContainer();
-    const [topObserver, bottomObserver] = getObservers();
-    const yValues = this.pool.map((el) => {
-      const currentY = y(el);
-      return currentY == null ? null : +currentY;
-    });
-    const shouldTransform = this.pool.map((el) => Boolean(el.style.transform));
+    const container = this.#getContainer();
+    const [topObserver, bottomObserver] = this.#getObservers();
+    const yValues = new Array(poolLength);
+    const shouldTransform = new Array(poolLength);
+    for (let i = 0; i < poolLength; i++) {
+      const el = this.pool[i];
+      const cached = this.#cardSizes.get(el);
+      if (cached && cached.y !== undefined) {
+        yValues[i] = cached.y;
+      } else {
+        const currentY = y(el);
+        yValues[i] = currentY == null ? null : +currentY;
+      }
+      if (cached && cached.transformedY !== undefined) {
+        shouldTransform[i] = cached.transformedY !== null;
+      } else {
+        shouldTransform[i] = Boolean(el.style.transform);
+      }
+    }
 
-    const lastIndex = this.pool.length - 1;
-    const recycledStart = this.pool.length - this.props.pageSize;
+    const lastIndex = poolLength - 1;
+    const recycledStart = poolLength - this.props.pageSize;
     const isPoolFull =
-      this.pool.length >= this.poolLimit &&
+      poolLength >= this.poolLimit &&
       recycledStart > 0 &&
       yValues[recycledStart - 1] != null;
 
@@ -517,46 +602,35 @@ export class VirtualList {
           ? recycledStart
           : 0
         : Math.min(count - 1, lastIndex);
-    const end = direction === "down" ? this.pool.length : 0;
+    const end = direction === "down" ? poolLength : 0;
 
     // Phase 1: Batch DOM geometry reads before any style or attribute mutations
-    const verticalMargin = getVerticalMargin(this.pool[0]);
-    const heights = new Array(this.pool.length);
+    const verticalMargin =
+      this.#cachedMargin ??
+      (this.#cachedMargin = getVerticalMargin(this.pool[0]));
+    const heights = new Array(poolLength);
     if (direction === "down") {
       for (let i = Math.max(0, start - 1); i < end; i++) {
-        const rect = this.pool[i].getBoundingClientRect();
-        heights[i] = rect.height;
-        this.#cardSizes.set(this.pool[i], {
-          inlineSize: rect.width,
-          blockSize: rect.height,
-        });
+        heights[i] = this.#getCardHeight(this.pool[i]);
       }
     } else {
       for (let i = end; i <= start; i++) {
-        const rect = this.pool[i].getBoundingClientRect();
-        heights[i] = rect.height;
-        this.#cardSizes.set(this.pool[i], {
-          inlineSize: rect.width,
-          blockSize: rect.height,
-        });
+        heights[i] = this.#getCardHeight(this.pool[i]);
       }
     }
     if (heights[lastIndex] === undefined) {
-      const rect = this.pool[lastIndex].getBoundingClientRect();
-      heights[lastIndex] = rect.height;
-      this.#cardSizes.set(this.pool[lastIndex], {
-        inlineSize: rect.width,
-        blockSize: rect.height,
-      });
+      heights[lastIndex] = this.#getCardHeight(this.pool[lastIndex]);
     }
-    const topObserverHeight =
-      direction === "down" && topObserver
-        ? topObserver.getBoundingClientRect().height
-        : 0;
-    const bottomObserverHeight =
-      direction === "down" && bottomObserver
-        ? bottomObserver.getBoundingClientRect().height
-        : 0;
+    if (!this.#observerHeights) {
+      this.#observerHeights = {
+        top: topObserver ? topObserver.getBoundingClientRect().height : 0,
+        bottom: bottomObserver
+          ? bottomObserver.getBoundingClientRect().height
+          : 0,
+      };
+    }
+    const { top: topObserverHeight, bottom: bottomObserverHeight } =
+      this.#observerHeights;
 
     // Phase 2: Compute target vertical positions in memory
     let prependedHeight = 0;
@@ -578,7 +652,7 @@ export class VirtualList {
       }
       const anchorIndex = start + 1;
       const hasAnchor =
-        anchorIndex < this.pool.length && yValues[anchorIndex] != null;
+        anchorIndex < poolLength && yValues[anchorIndex] != null;
       const previousAnchorY = hasAnchor ? yValues[anchorIndex] : 0;
       const firstY =
         !hasAnchor || this.start === 0
@@ -614,42 +688,85 @@ export class VirtualList {
     const requiredHeight =
       topObserverHeight + bottomObserverY + bottomObserverHeight;
 
-    // Phase 3: Batch DOM attribute, transform, and container min-height writes
+    // Phase 3: Batch DOM attribute, transform, and container height writes
     if (direction === "down") {
       for (let i = start; i < end; i++) {
         const current = this.pool[i];
         const yPos = yValues[i];
-        y(current, yPos);
+        let cached = this.#cardSizes.get(current);
+        if (!cached) {
+          cached = {
+            inlineSize: undefined,
+            blockSize: undefined,
+            dirty: false,
+            y: undefined,
+            transformedY: undefined,
+          };
+          this.#cardSizes.set(current, cached);
+        }
+        if (cached.y !== yPos) {
+          y(current, yPos);
+          cached.y = yPos;
+        }
         if (shouldTransform[i]) {
-          current.style.transform = `translateY(${yPos}px)`;
+          if (cached.transformedY !== yPos) {
+            current.style.transform = `translateY(${yPos}px)`;
+            cached.transformedY = yPos;
+          }
+        } else if (cached.transformedY === undefined) {
+          cached.transformedY = null;
         }
       }
     } else {
       for (let i = writeEnd; i >= end; i--) {
         const current = this.pool[i];
         const yPos = yValues[i];
-        y(current, yPos);
+        let cached = this.#cardSizes.get(current);
+        if (!cached) {
+          cached = {
+            inlineSize: undefined,
+            blockSize: undefined,
+            dirty: false,
+            y: undefined,
+            transformedY: undefined,
+          };
+          this.#cardSizes.set(current, cached);
+        }
+        if (cached.y !== yPos) {
+          y(current, yPos);
+          cached.y = yPos;
+        }
         if (shouldTransform[i]) {
-          current.style.transform = `translateY(${yPos}px)`;
+          if (cached.transformedY !== yPos) {
+            current.style.transform = `translateY(${yPos}px)`;
+            cached.transformedY = yPos;
+          }
+        } else if (cached.transformedY === undefined) {
+          cached.transformedY = null;
         }
       }
     }
 
-    topObserver.style.transform = `translateY(${yValues[0]}px)`;
-    bottomObserver.style.transform = `translateY(${bottomObserverY}px)`;
-    if (
-      direction === "down" &&
-      container &&
-      requiredHeight > this.#minContainerHeight
-    ) {
-      this.#minContainerHeight = requiredHeight;
-      container.style.minHeight = `${this.#minContainerHeight}px`;
+    const topY = yValues[0];
+    if (topObserver && this.#topObserverY !== topY) {
+      topObserver.style.transform = `translateY(${topY}px)`;
+      this.#topObserverY = topY;
+    }
+    if (bottomObserver && this.#bottomObserverY !== bottomObserverY) {
+      bottomObserver.style.transform = `translateY(${bottomObserverY}px)`;
+      this.#bottomObserverY = bottomObserverY;
+    }
+    if (container && requiredHeight !== this.#appliedContainerHeight) {
+      this.#appliedContainerHeight = requiredHeight;
+      const nextHeight = `${requiredHeight}px`;
+      container.style.minHeight = nextHeight;
+      container.style.height = nextHeight;
     }
 
     return {
       prependedHeight,
       anchorDelta,
-      topY: yValues[0],
+      topY,
     };
   }
 
@@ -659,7 +776,14 @@ export class VirtualList {
   #updateData(elements, data) {
     for (let i = 0; i < elements.length; i++) {
       if (data?.[i] !== undefined) {
-        this.props.updateTemplate(elements[i], data[i]);
+        const el = elements[i];
+        this.props.updateTemplate(el, data[i]);
+        const cached = this.#cardSizes.get(el);
+        if (cached) {
+          cached.dirty = true;
+        } else {
+          this.#cardSizes.set(el, { dirty: true });
+        }
       }
     }
   }
