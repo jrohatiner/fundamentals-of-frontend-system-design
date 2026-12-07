@@ -9,8 +9,10 @@
   },
   "scripts": {
     "test": "node --test",
-    "lint": "eslint --max-warnings=0 . && node scripts/check-syntax.mjs",
-    "format:check": "prettier --check package.json eslint.config.mjs AGENTS.md \".github/**/*.{yml,yaml}\" \"scripts/**/*.mjs\" && node scripts/check-format.mjs",
+    "lint:js": "eslint --max-warnings=0 . && node scripts/check-syntax.mjs",
+    "lint:css": "stylelint --max-warnings=0 \"**/*.{css,html}\"",
+    "lint": "npm run lint:js && npm run lint:css",
+    "format:check": "prettier --check package.json eslint.config.mjs stylelint.config.mjs AGENTS.md \".github/**/*.{yml,yaml}\" \"scripts/**/*.mjs\" && node scripts/check-format.mjs",
     "validate": "npm run lint && npm run format:check"
   },
   "devDependencies": {
@@ -18,6 +20,9 @@
     "eslint": "^9.39.5",
     "eslint-plugin-html": "^8.2.1",
     "globals": "^15.15.0",
-    "prettier": "^3.10.1"
+    "postcss-html": "^1.8.1",
+    "prettier": "^3.10.1",
+    "stylelint": "^16.26.1",
+    "stylelint-config-standard": "^39.0.1"
   }
 }
