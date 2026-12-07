@@ -9,6 +9,27 @@ repos:
       - id: end-of-file-fixer
 
   - repo: https://github.com/rbubley/mirrors-prettier
-    rev: v3.9.10
+    rev: v3.10.1
     hooks:
       - id: prettier
+
+  - repo: local
+    hooks:
+      - id: eslint
+        name: eslint
+        entry: npm exec --no -- eslint --max-warnings=0 --no-warn-ignored
+        language: system
+        files: \.(m?js|html)$
+        require_serial: true
+      - id: check-syntax
+        name: check-syntax
+        entry: node scripts/check-syntax.mjs
+        language: system
+        files: \.m?js$
+        pass_filenames: false
+      - id: check-format
+        name: check-format
+        entry: node scripts/check-format.mjs
+        language: system
+        types: [text]
+        pass_filenames: false
