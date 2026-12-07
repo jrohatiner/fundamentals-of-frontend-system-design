@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Fundamentals of Frontend System Design — Curriculum Hub</title>
+    <link rel="stylesheet" href="./styles/index.css" />
+    <style>
+      body {
+        margin: 0;
+        font-family:
+          system-ui,
+          -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          Roboto,
+          sans-serif;
+        line-height: 1.5;
+        background-color: Canvas;
+        color: CanvasText;
+      }
+
+      .hub-header {
+        margin: 2rem 2rem 0.5rem;
+      }
+
+      .hub-header h1 {
+        margin: 0 0 0.5rem;
+        font-size: 2rem;
+      }
+
+      .hub-header p {
+        margin: 0.25rem 0;
+        color: #4b5563;
+      }
+
+      .hub-section-title {
+        margin: 2rem 2rem 0;
+        font-size: 1.25rem;
+        letter-spacing: 0.01em;
+      }
+
+      .exercise-card {
+        margin: 1.25rem 2rem;
+        padding: 1.25rem 1.75rem;
+      }
+
+      .exercise-card__header {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 0.5rem 1rem;
+      }
+
+      .exercise-card__title {
+        margin: 0;
+        font-size: 1.15rem;
+      }
+
+      .exercise-card__path {
+        font-family:
+          ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 0.875rem;
+        color: #4b5563;
+      }
+
+      .exercise-card__description {
+        margin: 0.5rem 0 1rem;
+      }
+
+      .exercise-card__links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+      }
+
+      .exercise-link {
+        display: inline-block;
+        padding: 0.45rem 0.95rem;
+        border-radius: 0.5rem;
+        font-weight: 600;
+        text-decoration: none;
+        border: 2px solid transparent;
+      }
+
+      .exercise-link--begin {
+        background-color: #1d4ed8;
+        color: #ffffff;
+      }
+
+      .exercise-link--begin:hover,
+      .exercise-link--begin:focus-visible {
+        background-color: #1e40af;
+      }
+
+      .exercise-link--end {
+        background-color: #f3f4f6;
+        color: #111827;
+        border-color: #d1d5db;
+      }
+
+      .exercise-link--end:hover,
+      .exercise-link--end:focus-visible {
+        background-color: #e5e7eb;
+      }
+
+      .exercise-link:focus-visible {
+        outline: 3px solid #2563eb;
+        outline-offset: 2px;
+      }
+
+      .hub-footer {
+        margin: 1rem 2rem 3rem;
+        color: #4b5563;
+        font-size: 0.95rem;
+      }
+    </style>
+  </head>
+  <body>
+    <main id="container">
+      <header class="hub-header">
+        <h1>Fundamentals of Frontend System Design</h1>
+        <p>
+          Local curriculum hub for all 12 workshop exercises. Open any
+          <strong>Starter (begin)</strong> or
+          <strong>Solution (end)</strong> page directly over HTTP with ES
+          modules enabled.
+        </p>
+      </header>
+
+      <h2 class="hub-section-title">Core Browser APIs (Modules 1–4)</h2>
+
+      <article class="card exercise-card">
+        <div class="exercise-card__header">
+          <h3 class="exercise-card__title">1. DOM</h3>
+          <code class="exercise-card__path">1-dom/</code>
+        </div>
+        <p class="exercise-card__description">
+          Basic DOM operations, template cloning, and card rendering.
+        </p>
+        <div class="exercise-card__links">
+          <a
+            class="exercise-link exercise-link--begin"
+            href="./1-dom/begin/index.html"
+            >Starter (begin)</a
+          >
+          <a
+            class="exercise-link exercise-link--end"
+            href="./1-dom/end/index.html"
+            >Solution (end)</a
+          >
+        </div>
+      </article>
+
+      <article class="card exercise-card">
+        <div class="exercise-card__header">
+          <h3 class="exercise-card__title">2. Intersection Observer</h3>
+          <code class="exercise-card__path">2-intersection-observer/</code>
+        </div>
+        <p class="exercise-card__description">
+          Infinite scroll pagination driven by IntersectionObserver sentinels.
+        </p>
+        <div class="exercise-card__links">
+          <a
+            class="exercise-link exercise-link--begin"
+            href="./2-intersection-observer/begin/index.html"
+            >Starter (begin)</a
+          >
+          <a
+            class="exercise-link exercise-link--end"
+            href="./2-intersection-observer/end/index.html"
+            >Solution (end)</a
+          >
+        </div>
+      </article>
+
+      <article class="card exercise-card">
+        <div class="exercise-card__header">
+          <h3 class="exercise-card__title">3. Mutation Observer</h3>
+          <code class="exercise-card__path">3-mutation-observer/</code>
+        </div>
+        <p class="exercise-card__description">
+          Observing text mutations in editable cards to transform slash heading
+          commands.
+        </p>
+        <div class="exercise-card__links">
+          <a
+            class="exercise-link exercise-link--begin"
+            href="./3-mutation-observer/begin/index.html"
+            >Starter (begin)</a
+          >
+          <a
+            class="exercise-link exercise-link--end"
+            href="./3-mutation-observer/end/index.html"
+            >Solution (end)</a
+          >
+        </div>
+      </article>
+
+      <article class="card exercise-card">
+        <div class="exercise-card__header">
+          <h3 class="exercise-card__title">4. Resize Observer</h3>
+          <code class="exercise-card__path">4-resize-observer/</code>
+        </div>
+        <p class="exercise-card__description">
+          Reacting to element dimension changes with ResizeObserver.
+        </p>
+        <div class="exercise-card__links">
+          <a
+            class="exercise-link exercise-link--begin"
+            href="./4-resize-observer/begin/index.html"
+            >Starter (begin)</a
+          >
+          <a
+            class="exercise-link exercise-link--end"
+            href="./4-resize-observer/end/index.html"
+            >Solution (end)</a
+          >
+        </div>
+      </article>
+
+      <h2 class="hub-section-title">Module 5: Virtualisation</h2>
+
+      <article class="card exercise-card">
+        <div class="exercise-card__header">
+          <h3 class="exercise-card__title">5.1 Skeleton</h3>
+          <code class="exercise-card__path"
+            >5-virtualisation/5-1-skeleton/</code
+          >
+        </div>
+        <p class="exercise-card__description">
+          Initial VirtualList class and container skeleton.
+        </p>
+        <div class="exercise-card__links">
+          <a
+            class="exercise-link exercise-link--begin"
+            href="./5-virtualisation/5-1-skeleton/begin/index.html"
+            >Starter (begin)</a
+          >
+          <a
+            class="exercise-link exercise-link--end"
+            href="./5-virtualisation/5-1-skeleton/end/index.html"
+            >Solution (end)</a
+          >
+        </div>
+      </article>
+
+      <article class="card exercise-card">
+        <div class="exercise-card__header">
+          <h3 class="exercise-card__title">5.2 Observer Handling</h3>
+          <code class="exercise-card__path"
+            >5-virtualisation/5-2-observer-handling/</code
+          >
+        </div>
+        <p class="exercise-card__description">
+          Registering top and bottom intersection observers for the virtualised
+          list.
+        </p>
+        <div class="exercise-card__links">
+          <a
+            class="exercise-link exercise-link--begin"
+            href="./5-virtualisation/5-2-observer-handling/begin/index.html"
+            >Starter (begin)</a
+          >
+          <a
+            class="exercise-link exercise-link--end"
+            href="./5-virtualisation/5-2-observer-handling/end/index.html"
+            >Solution (end)</a
+          >
+        </div>
+      </article>
+
+      <article class="card exercise-card">
+        <div class="exercise-card__header">
+          <h3 class="exercise-card__title">5.3 Property Model and Loading</h3>
+          <code class="exercise-card__path"
+            >5-virtualisation/5-3-property-model-and-loading/</code
+          >
+        </div>
+        <p class="exercise-card__description">
+          Defining the VirtualList property model and asynchronous page loading.
+        </p>
+        <div class="exercise-card__links">
+          <a
+            class="exercise-link exercise-link--begin"
+            href="./5-virtualisation/5-3-property-model-and-loading/begin/index.html"
+            >Starter (begin)</a
+          >
+          <a
+            class="exercise-link exercise-link--end"
+            href="./5-virtualisation/5-3-property-model-and-loading/end/index.html"
+            >Solution (end)</a
+          >
+        </div>
+      </article>
+
+      <article class="card exercise-card">
+        <div class="exercise-card__header">
+          <h3 class="exercise-card__title">5.4 Elements Pool and Recycling</h3>
+          <code class="exercise-card__path"
+            >5-virtualisation/5-4-elements-pool-and-recycling/</code
+          >
+        </div>
+        <p class="exercise-card__description">
+          Combined DOM element pool and recycling exercise.
+        </p>
+        <div class="exercise-card__links">
+          <a
+            class="exercise-link exercise-link--begin"
+            href="./5-virtualisation/5-4-elements-pool-and-recycling/begin/index.html"
+            >Starter (begin)</a
+          >
+          <a
+            class="exercise-link exercise-link--end"
+            href="./5-virtualisation/5-4-elements-pool-and-recycling/end/index.html"
+            >Solution (end)</a
+          >
+        </div>
+      </article>
+
+      <article class="card exercise-card">
+        <div class="exercise-card__header">
+          <h3 class="exercise-card__title">
+            5.4.1 Elements Pool and Recycling Preparation
+          </h3>
+          <code class="exercise-card__path"
+            >5-virtualisation/5-4-1-elements-pool-and-recycling-preparation/</code
+          >
+        </div>
+        <p class="exercise-card__description">
+          Introducing the reusable HTMLElement pool and recycling helpers.
+        </p>
+        <div class="exercise-card__links">
+          <a
+            class="exercise-link exercise-link--begin"
+            href="./5-virtualisation/5-4-1-elements-pool-and-recycling-preparation/begin/index.html"
+            >Starter (begin)</a
+          >
+          <a
+            class="exercise-link exercise-link--end"
+            href="./5-virtualisation/5-4-1-elements-pool-and-recycling-preparation/end/index.html"
+            >Solution (end)</a
+          >
+        </div>
+      </article>
+
+      <article class="card exercise-card">
+        <div class="exercise-card__header">
+          <h3 class="exercise-card__title">
+            5.4.2 Elements Pool and Recycling Rendering
+          </h3>
+          <code class="exercise-card__path"
+            >5-virtualisation/5-4-2-elements-pool-and-recycling-rendering/</code
+          >
+        </div>
+        <p class="exercise-card__description">
+          Utilising CSS transforms to position and recycle pooled elements.
+        </p>
+        <div class="exercise-card__links">
+          <a
+            class="exercise-link exercise-link--begin"
+            href="./5-virtualisation/5-4-2-elements-pool-and-recycling-rendering/begin/index.html"
+            >Starter (begin)</a
+          >
+          <a
+            class="exercise-link exercise-link--end"
+            href="./5-virtualisation/5-4-2-elements-pool-and-recycling-rendering/end/index.html"
+            >Solution (end)</a
+          >
+        </div>
+      </article>
+
+      <article class="card exercise-card">
+        <div class="exercise-card__header">
+          <h3 class="exercise-card__title">5.5 Top Observer</h3>
+          <code class="exercise-card__path"
+            >5-virtualisation/5-5-top-observer/</code
+          >
+        </div>
+        <p class="exercise-card__description">
+          Handling upward scrolling and top observer virtualisation.
+        </p>
+        <div class="exercise-card__links">
+          <a
+            class="exercise-link exercise-link--begin"
+            href="./5-virtualisation/5-5-top-observer/begin/index.html"
+            >Starter (begin)</a
+          >
+          <a
+            class="exercise-link exercise-link--end"
+            href="./5-virtualisation/5-5-top-observer/end/index.html"
+            >Solution (end)</a
+          >
+        </div>
+      </article>
+
+      <article class="card exercise-card">
+        <div class="exercise-card__header">
+          <h3 class="exercise-card__title">5.6 Scroll Preservation</h3>
+          <code class="exercise-card__path"
+            >5-virtualisation/5-6-scroll-preservation/</code
+          >
+        </div>
+        <p class="exercise-card__description">
+          Preserving scroll position and dynamically recalculating item offsets.
+        </p>
+        <div class="exercise-card__links">
+          <a
+            class="exercise-link exercise-link--begin"
+            href="./5-virtualisation/5-6-scroll-preservation/begin/index.html"
+            >Starter (begin)</a
+          >
+          <a
+            class="exercise-link exercise-link--end"
+            href="./5-virtualisation/5-6-scroll-preservation/end/index.html"
+            >Solution (end)</a
+          >
+        </div>
+      </article>
+
+      <footer class="hub-footer">
+        Companion exercises for
+        <a
+          href="https://frontendmasters.com/workshops/systems-design/"
+          rel="noopener noreferrer"
+          >Frontend Masters — Fundamentals of Frontend System Design</a
+        >.
+      </footer>
+    </main>
+  </body>
+</html>
