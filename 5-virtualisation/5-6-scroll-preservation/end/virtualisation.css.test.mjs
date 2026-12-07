@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -85,6 +86,12 @@ function startStaticServer(rootDir) {
 }
 
 async function launchHeadlessChrome() {
+  if (typeof globalThis.WebSocket !== "function") {
+    throw new Error(
+      `Global WebSocket support is required for headless Chrome CDP tests (detected Node ${process.version}; Node 22+ is required).`,
+    );
+  }
+
   const chromeBin = findChromeBinary();
   const userDataDir = mkdtempSync(
     path.join(os.tmpdir(), "virtual-list-css-test-"),
@@ -107,52 +114,87 @@ async function launchHeadlessChrome() {
     { stdio: ["ignore", "ignore", "pipe"], detached: true },
   );
 
-  const debugPort = await new Promise((resolve, reject) => {
-    let stderr = "";
-    const timer = setTimeout(() => {
-      reject(
-        new Error(
-          `Timed out waiting for Chrome DevTools port. Stderr: ${stderr}`,
-        ),
-      );
-    }, 10_000);
+  let ws = null;
+  let cleanedUp = false;
 
-    proc.stderr.on("data", (chunk) => {
-      stderr += chunk.toString();
-      const match = stderr.match(
-        /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//,
-      );
-      if (match) {
-        clearTimeout(timer);
-        resolve(Number(match[1]));
+  async function cleanup() {
+    if (cleanedUp) {
+      return;
+    }
+    cleanedUp = true;
+    try {
+      ws?.close();
+    } catch {}
+    if (proc.exitCode === null) {
+      try {
+        process.kill(-proc.pid, "SIGKILL");
+      } catch {
+        try {
+          proc.kill("SIGKILL");
+        } catch {}
       }
+      await new Promise((resolve) => proc.once("exit", resolve));
+    }
+    proc.stderr?.destroy();
+    await rm(userDataDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+
+  try {
+    const debugPort = await new Promise((resolve, reject) => {
+      let stderr = "";
+      const timer = setTimeout(() => {
+        reject(
+          new Error(
+            `Timed out waiting for Chrome DevTools port. Stderr: ${stderr}`,
+          ),
+        );
+      }, 10_000);
+
+      proc.stderr.on("data", (chunk) => {
+        stderr += chunk.toString();
+        const match = stderr.match(
+          /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//,
+        );
+        if (match) {
+          clearTimeout(timer);
+          resolve(Number(match[1]));
+        }
+      });
+
+      proc.once("exit", (code) => {
+        clearTimeout(timer);
+        reject(
+          new Error(
+            `Chrome exited prematurely with code ${code}. Stderr: ${stderr}`,
+          ),
+        );
+      });
     });
 
-    proc.once("exit", (code) => {
-      clearTimeout(timer);
-      reject(
-        new Error(
-          `Chrome exited prematurely with code ${code}. Stderr: ${stderr}`,
-        ),
-      );
+    const targetsResponse = await fetch(
+      `http://127.0.0.1:${debugPort}/json/list`,
+    );
+    const targets = await targetsResponse.json();
+    const pageTarget = targets.find((target) => target.type === "page");
+    assert.ok(
+      pageTarget?.webSocketDebuggerUrl,
+      "Expected a debuggable page target",
+    );
+
+    ws = new globalThis.WebSocket(pageTarget.webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => {
+      ws.addEventListener("open", resolve, { once: true });
+      ws.addEventListener("error", reject, { once: true });
     });
-  });
-
-  const targetsResponse = await fetch(
-    `http://127.0.0.1:${debugPort}/json/list`,
-  );
-  const targets = await targetsResponse.json();
-  const pageTarget = targets.find((target) => target.type === "page");
-  assert.ok(
-    pageTarget?.webSocketDebuggerUrl,
-    "Expected a debuggable page target",
-  );
-
-  const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener("open", resolve, { once: true });
-    ws.addEventListener("error", reject, { once: true });
-  });
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
 
   let nextId = 1;
   const pending = new Map();
@@ -191,22 +233,6 @@ async function launchHeadlessChrome() {
       );
     }
     return response.result.value;
-  }
-
-  async function cleanup() {
-    try {
-      ws.close();
-    } catch {}
-    if (proc.exitCode === null) {
-      try {
-        process.kill(-proc.pid, "SIGKILL");
-      } catch {
-        proc.kill("SIGKILL");
-      }
-      await new Promise((resolve) => proc.once("exit", resolve));
-    }
-    proc.stderr.destroy();
-    rmSync(userDataDir, { recursive: true, force: true });
   }
 
   return { send, evaluate, cleanup };

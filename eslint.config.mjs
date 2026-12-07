@@ -29,6 +29,7 @@ export default [
       "**/*.test.mjs",
       "scripts/**/*.mjs",
       "eslint.config.mjs",
+      "stylelint.config.mjs",
     ],
     languageOptions: {
       globals: {
