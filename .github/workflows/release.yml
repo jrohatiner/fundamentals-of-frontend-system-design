@@ -9,9 +9,36 @@ permissions:
   contents: read
 
 jobs:
+  verify:
+    name: Verify (Node.js 22.x)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 22.x
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22.x"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run validation checks
+        run: npm run validate
+
+      - name: Run automated tests
+        run: npm test
+
   package:
     name: Package (${{ matrix.module }})
+    needs: verify
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -45,6 +72,13 @@ jobs:
             exit 1
           fi
 
+          umask 022
+          source_date_epoch="$(git log -1 --format=%ct)"
+          if [[ ! "$source_date_epoch" =~ ^[0-9]+$ ]]; then
+            echo "Failed to resolve commit timestamp for deterministic archiving" >&2
+            exit 1
+          fi
+
           bundle_name="${MODULE}-${RELEASE_TAG}"
           module_dist_dir="dist/${MODULE}"
           stage_dir="${module_dist_dir}/stage/${bundle_name}"
@@ -54,8 +88,28 @@ jobs:
           mkdir -p -- "$stage_dir"
 
           cp -R -- "$MODULE" styles utils README.md LICENSE "$stage_dir/"
-          tar -C "${module_dist_dir}/stage" -czf "$archive_path" "$bundle_name"
+          find "$stage_dir" -type f \( -name '*.test.js' -o -name '*.test.mjs' \) -delete
+          chmod -R u=rwX,go=rX "$stage_dir"
+
+          LC_ALL=C TZ=UTC tar \
+            -C "${module_dist_dir}/stage" \
+            --sort=name \
+            --mtime="@${source_date_epoch}" \
+            --owner=0 \
+            --group=0 \
+            --numeric-owner \
+            --pax-option=exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime \
+            --exclude='*.test.js' \
+            --exclude='*.test.mjs' \
+            -cf - "$bundle_name" | gzip -n > "$archive_path"
+
           rm -rf -- "${module_dist_dir}/stage"
+
+          archive_entries="$(tar -tzf "$archive_path")"
+          if grep -E '\.test\.m?js(/|$)' <<<"$archive_entries" >&2; then
+            echo "Unexpected test files found in packaged archive: $archive_path" >&2
+            exit 1
+          fi
 
           ls -lh -- "$archive_path"
 
@@ -70,6 +124,7 @@ jobs:
     name: Generate SHA-256 Checksums
     needs: package
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Download module artifacts into isolated directories
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -128,8 +183,11 @@ jobs:
     name: Publish GitHub Release
     needs: checksums
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
+      attestations: write
+      id-token: write
     steps:
       - name: Download verified release bundle
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -137,11 +195,9 @@ jobs:
           name: release-bundle
           path: release-assets
 
-      - name: Verify checksums and publish GitHub Release
+      - name: Verify release tag and SHA-256 checksums
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
@@ -155,6 +211,34 @@ jobs:
             cd release-assets
             sha256sum -c checksums.sha256
           )
+
+          shopt -s nullglob
+          archives=(release-assets/*.tar.gz)
+          if (( ${#archives[@]} != 5 )) || [[ ! -f release-assets/checksums.sha256 ]]; then
+            echo "Expected 5 module archives plus checksums.sha256 in release-assets" >&2
+            exit 1
+          fi
+
+      - name: Attest build provenance for release assets
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release-assets/*.tar.gz
+            release-assets/checksums.sha256
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid semantic version tag: $RELEASE_TAG" >&2
+            exit 1
+          fi
 
           shopt -s nullglob
           assets=(release-assets/*.tar.gz release-assets/checksums.sha256)
