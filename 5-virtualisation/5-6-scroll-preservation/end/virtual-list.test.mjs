@@ -952,8 +952,10 @@ describe("VirtualList terminal boundary guard", () => {
     );
   });
 
-  it("exits early before recycling elements when a page shorter than pageSize is returned", async () => {
-    const env = createDOMEnvironment({ heightForDatum: () => 200 });
+  it("recycles partial final pages in place, scopes transforms, and restores alignment on upward scroll", async () => {
+    const cardHeight = 200;
+    const stride = cardHeight + 2 * MARGIN; // 232
+    const env = createDOMEnvironment({ heightForDatum: () => cardHeight });
     const requestedPages = [];
     let updateCalls = 0;
 
@@ -992,27 +994,127 @@ describe("VirtualList terminal boundary guard", () => {
     });
     list.render();
 
+    const topObserver = env.elementsById.get("top-observer");
+    const bottomObserver = env.elementsById.get("bottom-observer");
+
     await env.triggerScroll("down"); // page 0 (10)
     await env.triggerScroll("down"); // page 1 (10) -> pool reaches poolLimit (20)
-    const snapshotBeforePartial = list.pool.map((el) => el.titleText);
 
-    // Page 2 returns 5 items (< pageSize 10): must halt before recycling elements
+    for (const el of list.pool) {
+      el.transformWrites = 0;
+      el.dataYWrites = 0;
+    }
+
+    // Page 2 returns 5 items (< pageSize 10): must recycle 5 elements in place
     await env.triggerScroll("down");
     assert.equal(
       updateCalls,
-      0,
-      "Should not recycle elements on short trailing page when pool is full",
+      5,
+      "Should recycle exactly 5 elements on 5-item trailing page",
     );
-    assert.equal(list.start, 0);
-    assert.equal(list.end, 2);
+    assert.equal(list.start, 1);
+    assert.equal(list.end, 3);
+    assert.equal(list.hasMore, false);
+    assert.equal(list.pool.length, 20);
     assert.deepEqual(
       list.pool.map((el) => el.titleText),
-      snapshotBeforePartial,
+      Array.from({ length: 20 }, (_, i) => `Entry ${5 + i}`),
     );
+    assert.deepEqual(
+      list.pool.map((el) => +el.getAttribute("data-y")),
+      Array.from({ length: 20 }, (_, i) => (5 + i) * stride),
+    );
+    assert.equal(topObserver.style.transform, `translateY(${5 * stride}px)`);
+    assert.equal(
+      bottomObserver.style.transform,
+      `translateY(${25 * stride}px)`,
+    );
+
+    // Unchanged elements 0..14 (Entries 5..19) must not be rewritten; recycled 15..19 must be written once
+    for (let i = 0; i < 15; i++) {
+      assert.equal(
+        list.pool[i].dataYWrites,
+        0,
+        `Unchanged element ${i} should not rewrite data-y during partial recycle`,
+      );
+      assert.equal(
+        list.pool[i].transformWrites,
+        0,
+        `Unchanged element ${i} should not rewrite transform during partial recycle`,
+      );
+    }
+    for (let i = 15; i < 20; i++) {
+      assert.equal(
+        list.pool[i].dataYWrites,
+        1,
+        `Recycled element ${i} should update data-y once`,
+      );
+      assert.equal(
+        list.pool[i].transformWrites,
+        1,
+        `Recycled element ${i} should update transform once`,
+      );
+    }
 
     // Further bottom observer events must not trigger additional fetches
     await env.triggerScroll("down");
     assert.deepEqual(requestedPages, [0, 1, 2]);
+
+    // Reset write counters before upward scroll realignment
+    for (const el of list.pool) {
+      el.transformWrites = 0;
+      el.dataYWrites = 0;
+    }
+
+    // Scroll back up: restores Entries 0..4 and full page alignment (Entries 0..19)
+    await env.triggerScroll("up");
+    assert.equal(
+      updateCalls,
+      10,
+      "Upward realignment should recycle exactly 5 elements back to Entries 0..4",
+    );
+    assert.equal(list.start, 0);
+    assert.equal(list.end, 2);
+    assert.equal(list.hasMore, true);
+    assert.deepEqual(
+      list.pool.map((el) => el.titleText),
+      Array.from({ length: 20 }, (_, i) => `Entry ${i}`),
+    );
+    assert.deepEqual(
+      list.pool.map((el) => +el.getAttribute("data-y")),
+      Array.from({ length: 20 }, (_, i) => i * stride),
+    );
+    assert.equal(topObserver.style.transform, "translateY(0px)");
+    assert.equal(
+      bottomObserver.style.transform,
+      `translateY(${20 * stride}px)`,
+    );
+
+    // Only the 5 prepended elements (0..4) should rewrite transforms/data-y; 5..19 stay untouched
+    for (let i = 0; i < 5; i++) {
+      assert.equal(
+        list.pool[i].dataYWrites,
+        1,
+        `Prepended element ${i} should update data-y once`,
+      );
+      assert.equal(
+        list.pool[i].transformWrites,
+        1,
+        `Prepended element ${i} should update transform once`,
+      );
+    }
+    for (let i = 5; i < 20; i++) {
+      assert.equal(
+        list.pool[i].dataYWrites,
+        0,
+        `Unchanged element ${i} should not rewrite data-y during upward realignment`,
+      );
+      assert.equal(
+        list.pool[i].transformWrites,
+        0,
+        `Unchanged element ${i} should not rewrite transform during upward realignment`,
+      );
+    }
   });
 
   it("renders datasets with fewer items than poolLimit without errors and halts pagination", async () => {
