@@ -76,6 +76,10 @@ function startStaticServer() {
           `
 window.__getPageCalls = [];
 window.__sentinelTextsAtFetchStart = [];
+window.__topSentinelTextsAtFetchStart = [];
+window.__topSentinelVisibleAtFetchStart = [];
+window.__activeGetPageCalls = 0;
+window.__maxConcurrentGetPageCalls = 0;
 export function initMockDB(sample, count = 100, page = 10) {
     const effectiveCount = ${overrideExpr};
     const db = __originalInitMockDB(sample, effectiveCount, page);
@@ -85,7 +89,23 @@ export function initMockDB(sample, count = 100, page = 10) {
             window.__sentinelTextsAtFetchStart.push(
                 document.getElementById("bottom-observer")?.textContent.trim() ?? null
             );
-            return db.getPage(pointer);
+            const topEl = document.getElementById("top-observer");
+            window.__topSentinelTextsAtFetchStart.push(
+                topEl?.textContent.trim() ?? null
+            );
+            const topRect = topEl?.getBoundingClientRect();
+            window.__topSentinelVisibleAtFetchStart.push(
+                topRect
+                    ? topRect.bottom > 0 && topRect.top < window.innerHeight
+                    : false
+            );
+            window.__activeGetPageCalls++;
+            if (window.__activeGetPageCalls > window.__maxConcurrentGetPageCalls) {
+                window.__maxConcurrentGetPageCalls = window.__activeGetPageCalls;
+            }
+            return db.getPage(pointer).finally(() => {
+                window.__activeGetPageCalls--;
+            });
         }
     };
 }
@@ -509,6 +529,307 @@ describe(
           ),
           "End of feed",
         );
+      });
+    }
+  },
+);
+
+describe(
+  "Virtualised feed sentinel status, fetch serialization, and upward scroll recovery",
+  { concurrency: false },
+  () => {
+    test("/5-virtualisation/5-6-scroll-preservation/end/index.html: serializes fetches, updates top/bottom sentinel status, detaches on exhaustion, and drains back to [Entry 0] with scrollY === 0", async (t) => {
+      const serverInfo = await startStaticServer();
+      t.after(async () => {
+        await new Promise((resolve) => serverInfo.server.close(resolve));
+      });
+
+      const chrome = await launchHeadlessChrome();
+      t.after(async () => {
+        await chrome.cleanup();
+      });
+
+      serverInfo.setDbRouteOptions({ delayMs: 120 });
+      await chrome.send("Emulation.setDeviceMetricsOverride", {
+        width: 1280,
+        height: 720,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+
+      await chrome.send("Page.navigate", {
+        url: `${serverInfo.baseUrl}/5-virtualisation/5-6-scroll-preservation/end/index.html`,
+      });
+
+      // Initial load: #bottom-observer shows "Loading" then restores "Bottom Observer"
+      await waitForCondition(
+        chrome.evaluate,
+        `document.getElementById("bottom-observer")?.textContent.trim() === "Loading" || window.__sentinelTextsAtFetchStart?.[0] === "Loading"`,
+      );
+      await waitForCondition(
+        chrome.evaluate,
+        `document.querySelectorAll("#virtual-list .card").length === 10 && document.getElementById("bottom-observer")?.textContent.trim() === "Bottom Observer"`,
+      );
+
+      // Scroll through pages 1..9 with overlapping scroll triggers during latency
+      for (let pageIndex = 1; pageIndex < 10; pageIndex++) {
+        const expectedLastEntry = `[Entry ${pageIndex * 10 + 9}]`;
+        await chrome.evaluate(`
+          document.getElementById("bottom-observer").scrollIntoView();
+          window.scrollBy(0, 40);
+          window.scrollBy(0, -20);
+          document.getElementById("bottom-observer").scrollIntoView();
+        `);
+        await waitForCondition(
+          chrome.evaluate,
+          `window.__sentinelTextsAtFetchStart?.[${pageIndex}] === "Loading"`,
+        );
+        await waitForCondition(
+          chrome.evaluate,
+          `Array.from(document.querySelectorAll("#virtual-list .card h3")).some((el) => el.textContent.startsWith("${expectedLastEntry}")) && document.getElementById("bottom-observer")?.textContent.trim() === "Bottom Observer"`,
+        );
+      }
+
+      const poolStateAtBottom = await chrome.evaluate(`({
+        cardCount: document.querySelectorAll("#virtual-list .card").length,
+        calls: window.__getPageCalls.slice(),
+        maxConcurrent: window.__maxConcurrentGetPageCalls,
+        bottomTexts: window.__sentinelTextsAtFetchStart.slice(),
+      })`);
+      assert.equal(poolStateAtBottom.cardCount, 20);
+      assert.deepEqual(poolStateAtBottom.calls, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      assert.equal(poolStateAtBottom.maxConcurrent, 1);
+      assert.deepEqual(
+        poolStateAtBottom.bottomTexts,
+        Array(10).fill("Loading"),
+      );
+
+      // Scroll into #bottom-observer after page 9 -> exhaustion ("Loading" -> "End of feed")
+      await chrome.evaluate(
+        `document.getElementById("bottom-observer").scrollIntoView()`,
+      );
+      await waitForCondition(
+        chrome.evaluate,
+        `window.__sentinelTextsAtFetchStart?.[10] === "Loading"`,
+      );
+      await waitForCondition(
+        chrome.evaluate,
+        `document.getElementById("bottom-observer")?.textContent.trim() === "End of feed"`,
+      );
+
+      // Wiggle near bottom to confirm #bottom-observer was unobserved on exhaustion
+      await chrome.evaluate(`
+        window.scrollBy(0, -150);
+      `);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await chrome.evaluate(`
+        document.getElementById("bottom-observer").scrollIntoView();
+      `);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      assert.deepEqual(
+        await chrome.evaluate(`window.__getPageCalls.slice()`),
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+      );
+
+      // Single-frame rapid jump to top of document (window.scrollTo(0, 0)) from start = 8
+      const fetchIndexBeforeUpwardJump = await chrome.evaluate(
+        `window.__getPageCalls.length`,
+      );
+      await chrome.evaluate(`window.scrollTo(0, 0)`);
+
+      // During upward drain, #top-observer must be visible inside viewport displaying "Loading"
+      await waitForCondition(
+        chrome.evaluate,
+        `window.__getPageCalls.length > ${fetchIndexBeforeUpwardJump}`,
+      );
+
+      // Wait until sequential upward drain reaches [Entry 0] and restores "Top Observer"
+      await waitForCondition(
+        chrome.evaluate,
+        `Array.from(document.querySelectorAll("#virtual-list .card h3")).some((el) => el.textContent.startsWith("[Entry 0]")) && document.getElementById("top-observer")?.textContent.trim() === "Top Observer"`,
+        15_000,
+      );
+
+      const stateAfterUpwardDrain = await chrome.evaluate(`({
+        scrollY: window.scrollY,
+        cardCount: document.querySelectorAll("#virtual-list .card").length,
+        topObserverText: document.getElementById("top-observer")?.textContent.trim(),
+        bottomObserverText: document.getElementById("bottom-observer")?.textContent.trim(),
+        upwardCalls: window.__getPageCalls.slice(${fetchIndexBeforeUpwardJump}),
+        upwardTopTexts: window.__topSentinelTextsAtFetchStart.slice(${fetchIndexBeforeUpwardJump}),
+        upwardTopVisible: window.__topSentinelVisibleAtFetchStart.slice(${fetchIndexBeforeUpwardJump}),
+        maxConcurrent: window.__maxConcurrentGetPageCalls,
+        firstCardTitle: Array.from(document.querySelectorAll("#virtual-list .card"))
+          .sort((a, b) => Number(a.dataset.y) - Number(b.dataset.y))[0]
+          ?.querySelector("h3")?.textContent ?? "",
+      })`);
+
+      assert.equal(stateAfterUpwardDrain.scrollY, 0);
+      assert.equal(stateAfterUpwardDrain.cardCount, 20);
+      assert.equal(stateAfterUpwardDrain.topObserverText, "Top Observer");
+      assert.equal(stateAfterUpwardDrain.bottomObserverText, "Bottom Observer");
+      assert.deepEqual(
+        stateAfterUpwardDrain.upwardCalls,
+        [7, 6, 5, 4, 3, 2, 1, 0],
+      );
+      assert.deepEqual(
+        stateAfterUpwardDrain.upwardTopTexts,
+        Array(8).fill("Loading"),
+      );
+      assert.deepEqual(
+        stateAfterUpwardDrain.upwardTopVisible,
+        Array(8).fill(true),
+      );
+      assert.equal(stateAfterUpwardDrain.maxConcurrent, 1);
+      assert.match(stateAfterUpwardDrain.firstCardTitle, /^\[Entry 0\]/);
+    });
+
+    for (const pagePath of [
+      "/5-virtualisation/5-5-top-observer/end/index.html",
+      "/5-virtualisation/5-6-scroll-preservation/begin/index.html",
+    ]) {
+      test(`${pagePath}: recovers from single-frame window.scrollTo(0, 0) jump past [Entry 20] down to [Entry 0] without blank viewport`, async (t) => {
+        const serverInfo = await startStaticServer();
+        t.after(async () => {
+          await new Promise((resolve) => serverInfo.server.close(resolve));
+        });
+
+        const chrome = await launchHeadlessChrome();
+        t.after(async () => {
+          await chrome.cleanup();
+        });
+
+        serverInfo.setDbRouteOptions({ delayMs: 120 });
+        await chrome.send("Emulation.setDeviceMetricsOverride", {
+          width: 1280,
+          height: 720,
+          deviceScaleFactor: 1,
+          mobile: false,
+        });
+
+        await chrome.send("Page.navigate", {
+          url: `${serverInfo.baseUrl}${pagePath}`,
+        });
+
+        // Wait for initial page 0
+        await waitForCondition(
+          chrome.evaluate,
+          `document.querySelectorAll("#virtual-list .card").length === 10`,
+        );
+
+        // Scroll down through pages 1, 2, 3 so active pool holds [Entry 20]..[Entry 39] (start = 2)
+        for (let pageIndex = 1; pageIndex <= 3; pageIndex++) {
+          const expectedLastEntry = `[Entry ${pageIndex * 10 + 9}]`;
+          await chrome.evaluate(
+            `document.getElementById("bottom-observer").scrollIntoView()`,
+          );
+          await waitForCondition(
+            chrome.evaluate,
+            `Array.from(document.querySelectorAll("#virtual-list .card h3")).some((el) => el.textContent.startsWith("${expectedLastEntry}")) && document.getElementById("bottom-observer")?.textContent.trim() === "Bottom Observer"`,
+          );
+        }
+
+        const idxBeforeJump = await chrome.evaluate(
+          `window.__getPageCalls.length`,
+        );
+        await chrome.evaluate(`window.scrollTo(0, 0)`);
+
+        await waitForCondition(
+          chrome.evaluate,
+          `Array.from(document.querySelectorAll("#virtual-list .card h3")).some((el) => el.textContent.startsWith("[Entry 0]")) && document.getElementById("top-observer")?.textContent.trim() === "Top Observer"`,
+          10_000,
+        );
+
+        const recovery = await chrome.evaluate(`({
+          scrollY: window.scrollY,
+          cardCount: document.querySelectorAll("#virtual-list .card").length,
+          upwardCalls: window.__getPageCalls.slice(${idxBeforeJump}),
+          upwardTopTexts: window.__topSentinelTextsAtFetchStart.slice(${idxBeforeJump}),
+          upwardTopVisible: window.__topSentinelVisibleAtFetchStart.slice(${idxBeforeJump}),
+          maxConcurrent: window.__maxConcurrentGetPageCalls,
+          firstVisibleRectTop: Array.from(document.querySelectorAll("#virtual-list .card"))
+            .sort((a, b) => Number(a.dataset.y) - Number(b.dataset.y))[0]
+            ?.getBoundingClientRect().top ?? -1,
+        })`);
+
+        assert.equal(recovery.scrollY, 0);
+        assert.equal(recovery.cardCount, 20);
+        assert.deepEqual(recovery.upwardCalls, [1, 0]);
+        assert.deepEqual(recovery.upwardTopTexts, ["Loading", "Loading"]);
+        assert.deepEqual(recovery.upwardTopVisible, [true, true]);
+        assert.equal(recovery.maxConcurrent, 1);
+        assert.ok(
+          recovery.firstVisibleRectTop >= 0 &&
+            recovery.firstVisibleRectTop < 720,
+          `Expected [Entry 0] visible in viewport at scrollY = 0, got rect.top=${recovery.firstVisibleRectTop}`,
+        );
+      });
+    }
+
+    for (const pagePath of [
+      "/5-virtualisation/5-3-property-model-and-loading/end/index.html",
+      "/5-virtualisation/5-4-2-elements-pool-and-recycling-rendering/end/index.html",
+    ]) {
+      test(`${pagePath}: serializes overlapping bottom triggers, displays Loading, and sets End of feed on exhaustion`, async (t) => {
+        const serverInfo = await startStaticServer();
+        t.after(async () => {
+          await new Promise((resolve) => serverInfo.server.close(resolve));
+        });
+
+        const chrome = await launchHeadlessChrome();
+        t.after(async () => {
+          await chrome.cleanup();
+        });
+
+        serverInfo.setDbRouteOptions({ overrideCount: 20, delayMs: 120 });
+        await chrome.send("Emulation.setDeviceMetricsOverride", {
+          width: 1280,
+          height: 720,
+          deviceScaleFactor: 1,
+          mobile: false,
+        });
+
+        await chrome.send("Page.navigate", {
+          url: `${serverInfo.baseUrl}${pagePath}`,
+        });
+
+        await waitForCondition(
+          chrome.evaluate,
+          `window.__sentinelTextsAtFetchStart?.[0] === "Loading"`,
+        );
+        await waitForCondition(
+          chrome.evaluate,
+          `document.querySelectorAll("#virtual-list .card").length === 10 && document.getElementById("bottom-observer")?.textContent.trim() === "Bottom Observer"`,
+        );
+
+        // Load page 1 with overlapping scroll events
+        await chrome.evaluate(`
+          document.getElementById("bottom-observer").scrollIntoView();
+          window.scrollBy(0, 30);
+          document.getElementById("bottom-observer").scrollIntoView();
+        `);
+        await waitForCondition(
+          chrome.evaluate,
+          `document.querySelectorAll("#virtual-list .card").length === 20 && document.getElementById("bottom-observer")?.textContent.trim() === "Bottom Observer"`,
+        );
+
+        // Exhaust at page 2
+        await chrome.evaluate(
+          `document.getElementById("bottom-observer").scrollIntoView()`,
+        );
+        await waitForCondition(
+          chrome.evaluate,
+          `document.getElementById("bottom-observer")?.textContent.trim() === "End of feed"`,
+        );
+
+        const summary = await chrome.evaluate(`({
+          calls: window.__getPageCalls.slice(),
+          texts: window.__sentinelTextsAtFetchStart.slice(),
+          maxConcurrent: window.__maxConcurrentGetPageCalls,
+        })`);
+        assert.deepEqual(summary.calls, [0, 1, 2]);
+        assert.deepEqual(summary.texts, ["Loading", "Loading", "Loading"]);
+        assert.equal(summary.maxConcurrent, 1);
       });
     }
   },

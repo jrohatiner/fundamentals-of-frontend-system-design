@@ -509,6 +509,59 @@ describe("VirtualList.#updateElement layout batching and scoped positioning", ()
   });
 });
 
+function installMockWindow(initialScrollY = 0) {
+  const scrollListeners = [];
+  const scrollCalls = [];
+  const win = {
+    scrollX: 0,
+    scrollY: initialScrollY,
+    innerHeight: 800,
+    scrollBy(x, y) {
+      this.scrollX += x;
+      this.scrollY += y;
+      scrollCalls.push({
+        type: "scrollBy",
+        x,
+        y,
+        resultingScrollY: this.scrollY,
+      });
+    },
+    scrollTo(x, y) {
+      const deltaY = y - this.scrollY;
+      this.scrollX = x;
+      this.scrollY = y;
+      scrollCalls.push({
+        type: "scrollTo",
+        x,
+        y,
+        deltaY,
+        resultingScrollY: this.scrollY,
+      });
+    },
+    addEventListener(event, handler) {
+      if (event === "scroll") {
+        scrollListeners.push(handler);
+      }
+    },
+    removeEventListener(event, handler) {
+      if (event === "scroll") {
+        const idx = scrollListeners.indexOf(handler);
+        if (idx !== -1) {
+          scrollListeners.splice(idx, 1);
+        }
+      }
+    },
+    dispatchScroll(nextScrollY) {
+      this.scrollY = nextScrollY;
+      for (const listener of [...scrollListeners]) {
+        listener();
+      }
+    },
+  };
+  globalThis.window = win;
+  return { win, scrollCalls, scrollListeners };
+}
+
 describe("VirtualList upward scroll compensation and template update ordering", () => {
   let pages;
 
@@ -521,59 +574,6 @@ describe("VirtualList upward scroll compensation and template update ordering", 
       }),
     );
   });
-
-  function installMockWindow(initialScrollY = 0) {
-    const scrollListeners = [];
-    const scrollCalls = [];
-    const win = {
-      scrollX: 0,
-      scrollY: initialScrollY,
-      innerHeight: 800,
-      scrollBy(x, y) {
-        this.scrollX += x;
-        this.scrollY += y;
-        scrollCalls.push({
-          type: "scrollBy",
-          x,
-          y,
-          resultingScrollY: this.scrollY,
-        });
-      },
-      scrollTo(x, y) {
-        const deltaY = y - this.scrollY;
-        this.scrollX = x;
-        this.scrollY = y;
-        scrollCalls.push({
-          type: "scrollTo",
-          x,
-          y,
-          deltaY,
-          resultingScrollY: this.scrollY,
-        });
-      },
-      addEventListener(event, handler) {
-        if (event === "scroll") {
-          scrollListeners.push(handler);
-        }
-      },
-      removeEventListener(event, handler) {
-        if (event === "scroll") {
-          const idx = scrollListeners.indexOf(handler);
-          if (idx !== -1) {
-            scrollListeners.splice(idx, 1);
-          }
-        }
-      },
-      dispatchScroll(nextScrollY) {
-        this.scrollY = nextScrollY;
-        for (const listener of [...scrollListeners]) {
-          listener();
-        }
-      },
-    };
-    globalThis.window = win;
-    return { win, scrollCalls };
-  }
 
   it("populates template data before measuring recycled element heights during upward pagination", async () => {
     const callSequence = [];
@@ -742,7 +742,7 @@ describe("VirtualList upward scroll compensation and template update ordering", 
     delete globalThis.window;
   });
 
-  it("does not strand #top-observer below the viewport when scrolling rapidly to scrollY = 0 during fetch latency", async () => {
+  it("preserves scrollY = 0, keeps #top-observer visible with Loading, and drains down to start = 0 on rapid jump to top", async () => {
     const cardHeight = 200;
     const stride = cardHeight + 2 * MARGIN; // 232
     const env = createDOMEnvironment({ heightForDatum: () => cardHeight });
@@ -782,21 +782,106 @@ describe("VirtualList upward scroll compensation and template update ordering", 
       "Rapid scroll above topY should initiate top page fetch",
     );
     assert.equal(win.scrollY, 0);
+    assert.equal(topObserver.textContent, "Loading");
+    assert.equal(
+      topObserver.style.transform,
+      "translateY(0px)",
+      "#top-observer must stay pinned inside the viewport while loading at scrollY = 0",
+    );
 
-    // Resolve delayed fetch for Page 1 (items 10..19, new topY = 2320)
+    // Resolve delayed fetch for Page 1, allowing sequential drain to finish Page 0
     resolvePendingTopFetch();
     resolvePendingTopFetch = null;
     await new Promise((resolve) => setTimeout(resolve, 0));
 
+    assert.equal(
+      win.scrollY,
+      0,
+      "Rapid upward scroll to 0 must preserve win.scrollY === 0 instead of clamping downward",
+    );
+    assert.equal(list.start, 0);
+    assert.equal(list.end, 2);
+
     const newTopObserverY = +list.pool[0].getAttribute("data-y");
-    assert.equal(newTopObserverY, 10 * stride);
-    assert.equal(topObserver.style.transform, `translateY(${10 * stride}px)`);
+    assert.equal(newTopObserverY, 0);
+    assert.equal(list.pool[0].datum.title, "[Entry 0]");
+    assert.equal(topObserver.style.transform, "translateY(0px)");
+    assert.equal(topObserver.textContent, "Top Observer");
 
     // #top-observer screen position (newTopObserverY - win.scrollY) must be inside viewport [0, innerHeight]
     const topObserverScreenY = newTopObserverY - win.scrollY;
     assert.ok(
       topObserverScreenY >= 0 && topObserverScreenY < win.innerHeight,
       `#top-observer must remain inside visible viewport, got screenY=${topObserverScreenY}`,
+    );
+    delete globalThis.window;
+  });
+
+  it("drains pages sequentially from start = 3 down to start = 0 while keeping win.scrollY === 0 and #top-observer visible", async () => {
+    const cardHeight = 200;
+    const env = createDOMEnvironment({ heightForDatum: () => cardHeight });
+    const { win } = installMockWindow(0);
+
+    const upwardSnapshots = [];
+    let captureUpward = false;
+    const list = new VirtualList(globalThis.document.body, {
+      getPage: async (page) => {
+        if (captureUpward) {
+          const topObs = env.elementsById.get("top-observer");
+          upwardSnapshots.push({
+            page,
+            scrollY: win.scrollY,
+            topText: topObs.textContent,
+            topTransform: topObs.style.transform,
+          });
+        }
+        await Promise.resolve();
+        return pages[page] ?? [];
+      },
+      getTemplate: env.createCard,
+      updateTemplate: env.updateCard,
+      pageSize: 10,
+    });
+    list.render();
+
+    // Advance through Pages 0..4 -> active pool holds Entries 30..49 (start = 3, end = 5)
+    for (let i = 0; i < 5; i++) {
+      await env.triggerScroll("down");
+    }
+    assert.equal(list.start, 3);
+    assert.equal(list.end, 5);
+    assert.equal(list.pool[0].datum.title, "[Entry 30]");
+
+    // Jump straight to top of document
+    captureUpward = true;
+    win.scrollTo(0, 0);
+    win.dispatchScroll(0);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    assert.deepEqual(
+      upwardSnapshots.map((s) => s.page),
+      [2, 1, 0],
+      "Must drain earlier pages sequentially down to page 0",
+    );
+    for (const snap of upwardSnapshots) {
+      assert.equal(snap.scrollY, 0, "win.scrollY must stay 0 during drain");
+      assert.equal(snap.topText, "Loading");
+      assert.equal(snap.topTransform, "translateY(0px)");
+    }
+
+    assert.equal(win.scrollY, 0);
+    assert.equal(list.start, 0);
+    assert.equal(list.end, 2);
+    assert.equal(list.pool.length, list.poolLimit);
+    assert.equal(list.pool[0].datum.title, "[Entry 0]");
+    assert.equal(list.pool[19].datum.title, "[Entry 19]");
+    assert.equal(
+      env.elementsById.get("top-observer").textContent,
+      "Top Observer",
+    );
+    assert.equal(
+      env.elementsById.get("top-observer").style.transform,
+      "translateY(0px)",
     );
     delete globalThis.window;
   });
@@ -1565,4 +1650,248 @@ test("preserves normal top observer backward scroll recycling", async (t) => {
   );
   assert.equal(titles[0], "[Entry 0] - Item");
   assert.equal(titles[19], "[Entry 19] - Item");
+});
+
+test("updates top and bottom sentinel status text across loading, normal resolution, exhaustion, upward recovery, and errors", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { root, mockDocument, observers, getTemplate, updateTemplate } =
+    setupDOMEnvironment();
+
+  const db = initMockDB({ title: "Card", body: "Body" }, 30, 10);
+  let failNext = false;
+  const list = new VirtualList(root, {
+    getPage: (page) => {
+      if (failNext) {
+        failNext = false;
+        return Promise.reject(new Error("transient network error"));
+      }
+      return db.getPage(page);
+    },
+    getTemplate,
+    updateTemplate,
+    pageSize: 10,
+  });
+
+  list.render();
+  const observer = observers[0];
+  const topObserver = mockDocument.getElementById("top-observer");
+  const bottomObserver = mockDocument.getElementById("bottom-observer");
+  assert.equal(topObserver.textContent, "");
+
+  // Error on initial fetch restores "Bottom Observer" and releases lock
+  failNext = true;
+  observer.trigger(bottomObserver, true);
+  assert.equal(bottomObserver.textContent, "Loading");
+  await flushMicrotasks();
+  assert.equal(list.isLoading, false);
+  assert.equal(bottomObserver.textContent, "Bottom Observer");
+
+  // Load pages 0, 1, 2
+  for (let p = 0; p < 3; p++) {
+    observer.trigger(bottomObserver, true);
+    assert.equal(bottomObserver.textContent, "Loading");
+    t.mock.timers.tick(1000);
+    await flushMicrotasks();
+    assert.equal(bottomObserver.textContent, "Bottom Observer");
+  }
+
+  // Page 3 exhausts data -> "End of feed" and unobserved
+  observer.trigger(bottomObserver, true);
+  assert.equal(bottomObserver.textContent, "Loading");
+  t.mock.timers.tick(1000);
+  await flushMicrotasks();
+  assert.equal(bottomObserver.textContent, "End of feed");
+  assert.equal(observer.observed.has(bottomObserver), false);
+
+  // Scroll upward -> #top-observer displays "Loading" then "Top Observer",
+  // and #bottom-observer restores "Bottom Observer" and is re-observed
+  observer.trigger(topObserver, true);
+  assert.equal(topObserver.textContent, "Loading");
+  t.mock.timers.tick(1000);
+  await flushMicrotasks();
+  assert.equal(topObserver.textContent, "Top Observer");
+  assert.equal(bottomObserver.textContent, "Bottom Observer");
+  assert.equal(observer.observed.has(bottomObserver), true);
+  assert.equal(list.hasMore, true);
+});
+
+test("serializes overlapping sentinel triggers during 1000ms latency across active VirtualList stages (5-3/end through 5-6/end)", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const stageModules = [
+    ["5-3/end", "../../5-3-property-model-and-loading/end/virtual-list.js"],
+    ["5-4/end", "../../5-4-elements-pool-and-recycling/end/virtual-list.js"],
+    [
+      "5-4-1/end",
+      "../../5-4-1-elements-pool-and-recycling-preparation/end/virtual-list.js",
+    ],
+    [
+      "5-4-2/end",
+      "../../5-4-2-elements-pool-and-recycling-rendering/end/virtual-list.js",
+    ],
+    ["5-5/end", "../../5-5-top-observer/end/virtual-list.js"],
+    ["5-6/begin", "../begin/virtual-list.js"],
+    ["5-6/end", "./virtual-list.js"],
+  ];
+
+  for (const [label, modulePath] of stageModules) {
+    const { VirtualList: StageVirtualList } = await import(modulePath);
+    const { root, mockDocument, observers, getTemplate, updateTemplate } =
+      setupDOMEnvironment();
+
+    const db = initMockDB({ title: "Stage", body: "Body" }, 30, 10);
+    const requestedPages = [];
+    let activeCalls = 0;
+    let maxConcurrentCalls = 0;
+
+    const list = new StageVirtualList(root, {
+      getPage: async (page) => {
+        requestedPages.push(page);
+        activeCalls++;
+        maxConcurrentCalls = Math.max(maxConcurrentCalls, activeCalls);
+        try {
+          return await db.getPage(page);
+        } finally {
+          activeCalls--;
+        }
+      },
+      getTemplate,
+      updateTemplate,
+      pageSize: 10,
+    });
+
+    list.render();
+    const observer = observers[0];
+    const bottomObserver = mockDocument.getElementById("bottom-observer");
+
+    // Fire 3 overlapping triggers per page across pages 0, 1, 2
+    for (let expectedPage = 0; expectedPage < 3; expectedPage++) {
+      observer.trigger(bottomObserver, true);
+      assert.equal(
+        bottomObserver.textContent,
+        "Loading",
+        `${label}: #bottom-observer should display Loading`,
+      );
+      t.mock.timers.tick(250);
+      observer.trigger(bottomObserver, true);
+      t.mock.timers.tick(250);
+      observer.trigger(bottomObserver, true);
+      t.mock.timers.tick(500);
+      await flushMicrotasks();
+      assert.equal(
+        bottomObserver.textContent,
+        "Bottom Observer",
+        `${label}: #bottom-observer should restore Bottom Observer`,
+      );
+    }
+
+    assert.equal(
+      maxConcurrentCalls,
+      1,
+      `${label}: expected at most 1 active getPage call`,
+    );
+    assert.deepEqual(
+      requestedPages,
+      [0, 1, 2],
+      `${label}: expected sequential non-skipped page indices`,
+    );
+    assert.equal(list.end, 3, `${label}: end pointer should equal 3`);
+
+    // Exhaustion check
+    observer.trigger(bottomObserver, true);
+    t.mock.timers.tick(1000);
+    await flushMicrotasks();
+    assert.equal(
+      bottomObserver.textContent,
+      "End of feed",
+      `${label}: #bottom-observer should display End of feed`,
+    );
+    assert.equal(
+      observer.observed.has(bottomObserver),
+      false,
+      `${label}: #bottom-observer should be unobserved on exhaustion`,
+    );
+
+    list.destroy();
+  }
+});
+
+test("recovers upward jumps to scrollY = 0 and cleans up listeners/observers in 5-5/end, 5-6/begin, and 5-6/end", async () => {
+  const bidirectionalStages = [
+    ["5-5/end", "../../5-5-top-observer/end/virtual-list.js"],
+    ["5-6/begin", "../begin/virtual-list.js"],
+    ["5-6/end", "./virtual-list.js"],
+  ];
+
+  const samplePages = Array.from({ length: 5 }, (_, pageIndex) =>
+    Array.from({ length: 10 }, (__, itemOffset) => {
+      const index = pageIndex * 10 + itemOffset;
+      return { id: index, title: `[Entry ${index}]` };
+    }),
+  );
+
+  for (const [label, modulePath] of bidirectionalStages) {
+    try {
+      const { VirtualList: StageVirtualList } = await import(modulePath);
+      const env = createDOMEnvironment({ heightForDatum: () => 200 });
+      const { win, scrollListeners } = installMockWindow(0);
+
+      const list = new StageVirtualList(globalThis.document.body, {
+        getPage: async (page) => {
+          await Promise.resolve();
+          return samplePages[page] ?? [];
+        },
+        getTemplate: env.createCard,
+        updateTemplate: env.updateCard,
+        pageSize: 10,
+      });
+
+      // Repeated render() calls must not leak duplicate window scroll listeners
+      list.render();
+      list.render();
+      assert.equal(
+        scrollListeners.length,
+        1,
+        `${label}: repeated render() must keep exactly 1 window scroll listener`,
+      );
+
+      // Advance down to start = 2 (Entries 20..39)
+      for (let i = 0; i < 4; i++) {
+        await env.triggerScroll("down");
+      }
+      assert.equal(list.start, 2, `${label}: should reach start = 2`);
+      assert.equal(list.pool[0].datum.title, "[Entry 20]");
+
+      // Single-frame jump to top of document
+      win.scrollTo(0, 0);
+      win.dispatchScroll(0);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      assert.equal(win.scrollY, 0, `${label}: should preserve scrollY = 0`);
+      assert.equal(list.start, 0, `${label}: should drain down to start = 0`);
+      assert.equal(
+        list.pool[0].datum.title,
+        "[Entry 0]",
+        `${label}: should render [Entry 0] at top`,
+      );
+      assert.equal(
+        env.elementsById.get("top-observer").textContent,
+        "Top Observer",
+        `${label}: should restore Top Observer label`,
+      );
+      assert.equal(
+        env.elementsById.get("top-observer").style.transform,
+        "translateY(0px)",
+        `${label}: #top-observer should sit at translateY(0px)`,
+      );
+
+      list.destroy();
+      assert.equal(
+        scrollListeners.length,
+        0,
+        `${label}: destroy() must remove window scroll listener`,
+      );
+    } finally {
+      delete globalThis.window;
+    }
+  }
 });
