@@ -34,11 +34,190 @@ const EXERCISES = [
   },
 ];
 
+const SECTION_2_3_5_ROUTES = [
+  {
+    name: "2-intersection-observer/begin",
+    urlPath: "/2-intersection-observer/begin/index.html",
+    minCards: 0,
+    minSentinels: 1,
+    gutterMode: "symmetric-2rem",
+  },
+  {
+    name: "2-intersection-observer/end",
+    urlPath: "/2-intersection-observer/end/index.html",
+    minCards: 10,
+    minSentinels: 1,
+    gutterMode: "symmetric-2rem",
+  },
+  {
+    name: "3-mutation-observer/begin",
+    urlPath: "/3-mutation-observer/begin/index.html",
+    minCards: 10,
+    minSentinels: 1,
+    gutterMode: "symmetric-2rem",
+  },
+  {
+    name: "3-mutation-observer/end",
+    urlPath: "/3-mutation-observer/end/index.html",
+    minCards: 10,
+    minSentinels: 1,
+    gutterMode: "symmetric-2rem",
+  },
+  {
+    name: "5-1-skeleton/begin",
+    urlPath: "/5-virtualisation/5-1-skeleton/begin/index.html",
+    minCards: 0,
+    minSentinels: 0,
+    hasContainer: false,
+    gutterMode: "unstyled",
+  },
+  {
+    name: "5-1-skeleton/end",
+    urlPath: "/5-virtualisation/5-1-skeleton/end/index.html",
+    minCards: 0,
+    minSentinels: 2,
+    gutterMode: "unstyled",
+  },
+  {
+    name: "5-2-observer-handling/begin",
+    urlPath: "/5-virtualisation/5-2-observer-handling/begin/index.html",
+    minCards: 0,
+    minSentinels: 2,
+    gutterMode: "symmetric-2rem",
+  },
+  {
+    name: "5-2-observer-handling/end",
+    urlPath: "/5-virtualisation/5-2-observer-handling/end/index.html",
+    minCards: 0,
+    minSentinels: 2,
+    gutterMode: "symmetric-2rem",
+  },
+  {
+    name: "5-3-property-model-and-loading/begin",
+    urlPath:
+      "/5-virtualisation/5-3-property-model-and-loading/begin/index.html",
+    minCards: 0,
+    minSentinels: 2,
+    gutterMode: "symmetric-2rem",
+  },
+  {
+    name: "5-3-property-model-and-loading/end",
+    urlPath: "/5-virtualisation/5-3-property-model-and-loading/end/index.html",
+    minCards: 10,
+    minSentinels: 2,
+    gutterMode: "container-padded",
+  },
+  {
+    name: "5-4-elements-pool-and-recycling/begin",
+    urlPath:
+      "/5-virtualisation/5-4-elements-pool-and-recycling/begin/index.html",
+    minCards: 10,
+    minSentinels: 2,
+    gutterMode: "container-padded",
+  },
+  {
+    name: "5-4-elements-pool-and-recycling/end",
+    urlPath: "/5-virtualisation/5-4-elements-pool-and-recycling/end/index.html",
+    minCards: 10,
+    minSentinels: 2,
+    gutterMode: "unstyled",
+  },
+  {
+    name: "5-4-1-elements-pool-and-recycling-preparation/begin",
+    urlPath:
+      "/5-virtualisation/5-4-1-elements-pool-and-recycling-preparation/begin/index.html",
+    minCards: 10,
+    minSentinels: 2,
+    gutterMode: "container-padded",
+  },
+  {
+    name: "5-4-1-elements-pool-and-recycling-preparation/end",
+    urlPath:
+      "/5-virtualisation/5-4-1-elements-pool-and-recycling-preparation/end/index.html",
+    minCards: 10,
+    minSentinels: 2,
+    gutterMode: "container-padded",
+  },
+  {
+    name: "5-4-2-elements-pool-and-recycling-rendering/begin",
+    urlPath:
+      "/5-virtualisation/5-4-2-elements-pool-and-recycling-rendering/begin/index.html",
+    minCards: 10,
+    minSentinels: 2,
+    gutterMode: "symmetric-2rem",
+  },
+  {
+    name: "5-4-2-elements-pool-and-recycling-rendering/end",
+    urlPath:
+      "/5-virtualisation/5-4-2-elements-pool-and-recycling-rendering/end/index.html",
+    minCards: 10,
+    minSentinels: 2,
+    gutterMode: "symmetric-2rem",
+  },
+  {
+    name: "5-5-top-observer/begin",
+    urlPath: "/5-virtualisation/5-5-top-observer/begin/index.html",
+    minCards: 10,
+    minSentinels: 2,
+    gutterMode: "symmetric-2rem",
+  },
+  {
+    name: "5-5-top-observer/end",
+    urlPath: "/5-virtualisation/5-5-top-observer/end/index.html",
+    minCards: 10,
+    minSentinels: 2,
+    gutterMode: "symmetric-2rem",
+  },
+  {
+    name: "5-6-scroll-preservation/begin",
+    urlPath: "/5-virtualisation/5-6-scroll-preservation/begin/index.html",
+    minCards: 10,
+    minSentinels: 2,
+    gutterMode: "symmetric-2rem",
+  },
+  {
+    name: "5-6-scroll-preservation/end",
+    urlPath: "/5-virtualisation/5-6-scroll-preservation/end/index.html",
+    minCards: 10,
+    minSentinels: 2,
+    gutterMode: "symmetric-2rem",
+  },
+];
+
+const SECTION_4_GRID_ROUTES = [
+  {
+    name: "4-resize-observer/begin",
+    urlPath: "/4-resize-observer/begin/index.html",
+  },
+  {
+    name: "4-resize-observer/end",
+    urlPath: "/4-resize-observer/end/index.html",
+  },
+];
+
+const SECTION_1_DOM_ROUTES = [
+  {
+    name: "1-dom/begin",
+    urlPath: "/1-dom/begin/index.html",
+    minCards: 0,
+  },
+  {
+    name: "1-dom/end",
+    urlPath: "/1-dom/end/index.html",
+    minCards: 1,
+  },
+];
+
 const VIEWPORTS = [
   { label: "desktop (1280x800)", width: 1280, height: 800, mobile: false },
   { label: "wide desktop (1432x900)", width: 1432, height: 900, mobile: false },
+  { label: "mobile (390x844)", width: 390, height: 844, mobile: false },
   { label: "narrow mobile (375x812)", width: 375, height: 812, mobile: false },
 ];
+
+const AUDIT_VIEWPORTS = VIEWPORTS.filter((v) =>
+  [1280, 390, 375].includes(v.width),
+);
 
 function findChromeBinary() {
   const candidates = [
@@ -215,9 +394,7 @@ async function launchHeadlessChrome() {
 async function waitForCards(evaluate, minCount = 10, timeoutMs = 8_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const count = await evaluate(
-      `document.querySelectorAll('#virtual-list .card').length`,
-    );
+    const count = await evaluate(`document.querySelectorAll('.card').length`);
     if (count >= minCount) {
       return count;
     }
@@ -226,29 +403,92 @@ async function waitForCards(evaluate, minCount = 10, timeoutMs = 8_000) {
   throw new Error(`Timed out waiting for at least ${minCount} .card elements`);
 }
 
+async function navigateAndSettle(
+  chrome,
+  baseUrl,
+  urlPath,
+  { minCards = 0, minSentinels = 0, minBoxes = 0, timeoutMs = 8_000 } = {},
+) {
+  await chrome.send("Page.navigate", { url: `${baseUrl}${urlPath}` });
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const ready = await chrome.evaluate(`(() => {
+      if (window.location.pathname !== ${JSON.stringify(urlPath)}) return false;
+      if (document.readyState !== 'complete') return false;
+      const cards = document.querySelectorAll('.card').length;
+      const sentinels = ['top-observer', 'bottom-observer']
+        .filter((id) => document.getElementById(id) !== null).length;
+      const boxes = document.querySelectorAll('.box').length;
+      return cards >= ${minCards} && sentinels >= ${minSentinels} && boxes >= ${minBoxes};
+    })()`);
+    if (ready) {
+      await chrome.evaluate(
+        `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`,
+      );
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 40));
+  }
+  throw new Error(`Timed out settling navigation for ${urlPath}`);
+}
+
 async function measureLayout(evaluate) {
   return evaluate(`(() => {
         const container = document.getElementById('container');
-        const list = document.getElementById('virtual-list');
-        const cards = Array.from(document.querySelectorAll('#virtual-list .card'));
-        const containerRect = container.getBoundingClientRect();
-        const listRect = list.getBoundingClientRect();
+        const list = document.getElementById('virtual-list') ?? document.getElementById('list');
+        const cards = Array.from(document.querySelectorAll('.card'));
+        const sentinels = ['top-observer', 'bottom-observer']
+            .map((id) => document.getElementById(id))
+            .filter(Boolean);
+        const boxes = Array.from(document.querySelectorAll('.box'));
+        const containerRect = container ? container.getBoundingClientRect() : null;
+        const containerStyle = container ? getComputedStyle(container) : null;
+        const listRect = list ? list.getBoundingClientRect() : null;
+        const listStyle = list ? getComputedStyle(list) : null;
         const rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize);
 
         return {
             innerWidth: window.innerWidth,
             scrollWidth: document.documentElement.scrollWidth,
             rootFontSize,
-            container: {
-                left: containerRect.left,
-                right: containerRect.right,
-                width: containerRect.width,
-            },
-            list: {
-                left: listRect.left,
-                right: listRect.right,
-                width: listRect.width,
-            },
+            container: containerRect
+                ? {
+                      left: containerRect.left,
+                      right: containerRect.right,
+                      top: containerRect.top,
+                      bottom: containerRect.bottom,
+                      width: containerRect.width,
+                      height: containerRect.height,
+                      paddingLeft: containerStyle.paddingLeft,
+                      paddingRight: containerStyle.paddingRight,
+                      rowGap: containerStyle.rowGap,
+                      columnGap: containerStyle.columnGap,
+                  }
+                : null,
+            list: listRect
+                ? {
+                      left: listRect.left,
+                      right: listRect.right,
+                      width: listRect.width,
+                      rowGap: listStyle.rowGap,
+                  }
+                : null,
+            sentinels: sentinels.map((sentinel) => {
+                const rect = sentinel.getBoundingClientRect();
+                const style = getComputedStyle(sentinel);
+                return {
+                    id: sentinel.id,
+                    left: rect.left,
+                    right: rect.right,
+                    top: rect.top,
+                    bottom: rect.bottom,
+                    width: rect.width,
+                    marginTop: style.marginTop,
+                    marginRight: style.marginRight,
+                    marginBottom: style.marginBottom,
+                    marginLeft: style.marginLeft,
+                };
+            }),
             cards: cards.map((card, index) => {
                 const rect = card.getBoundingClientRect();
                 const style = getComputedStyle(card);
@@ -258,8 +498,27 @@ async function measureLayout(evaluate) {
                     right: rect.right,
                     width: rect.width,
                     top: rect.top,
+                    bottom: rect.bottom,
                     dataY: card.getAttribute('data-y'),
                     position: style.position,
+                    marginTop: style.marginTop,
+                    marginRight: style.marginRight,
+                    marginBottom: style.marginBottom,
+                    marginLeft: style.marginLeft,
+                };
+            }),
+            boxes: boxes.map((box, index) => {
+                const rect = box.getBoundingClientRect();
+                const style = getComputedStyle(box);
+                return {
+                    index,
+                    label: box.textContent.trim(),
+                    left: rect.left,
+                    right: rect.right,
+                    top: rect.top,
+                    bottom: rect.bottom,
+                    width: rect.width,
+                    height: rect.height,
                     marginTop: style.marginTop,
                     marginRight: style.marginRight,
                     marginBottom: style.marginBottom,
@@ -300,10 +559,10 @@ describe("Virtual list .card inset offsets and dynamic width calculation", () =>
         mobile: VIEWPORTS[0].mobile,
       });
 
-      await chrome.send("Page.navigate", {
-        url: `${serverInfo.baseUrl}${exercise.urlPath}`,
+      await navigateAndSettle(chrome, serverInfo.baseUrl, exercise.urlPath, {
+        minCards: 10,
+        minSentinels: 2,
       });
-      await waitForCards(chrome.evaluate, 10);
 
       for (const viewport of VIEWPORTS) {
         await chrome.send("Emulation.setDeviceMetricsOverride", {
@@ -324,6 +583,24 @@ describe("Virtual list .card inset offsets and dynamic width calculation", () =>
           layout.scrollWidth <= layout.innerWidth,
           `Expected no horizontal document overflow on ${viewport.label} in ${exercise.name} (scrollWidth=${layout.scrollWidth}, innerWidth=${layout.innerWidth})`,
         );
+
+        for (const sentinel of layout.sentinels) {
+          const leftGutter = sentinel.left - layout.container.left;
+          const rightGutter = layout.container.right - sentinel.right;
+          assert.ok(
+            sentinel.left >= layout.container.left - 0.5 &&
+              sentinel.right <= layout.container.right + 0.5,
+            `Sentinel #${sentinel.id} (${sentinel.left}..${sentinel.right}) exceeded #container (${layout.container.left}..${layout.container.right}) on ${viewport.label}`,
+          );
+          assert.ok(
+            Math.abs(leftGutter - expectedInset) < 0.5,
+            `Expected 32px left sentinel gutter for #${sentinel.id} on ${viewport.label}, got ${leftGutter}`,
+          );
+          assert.ok(
+            Math.abs(rightGutter - expectedInset) < 0.5,
+            `Expected 32px right sentinel gutter for #${sentinel.id} on ${viewport.label}, got ${rightGutter}`,
+          );
+        }
 
         for (const card of layout.cards) {
           const leftGutter = card.left - layout.container.left;
@@ -364,9 +641,12 @@ describe("Virtual list .card inset offsets and dynamic width calculation", () =>
       mobile: false,
     });
 
-    await chrome.send("Page.navigate", {
-      url: `${serverInfo.baseUrl}/5-virtualisation/5-6-scroll-preservation/end/index.html`,
-    });
+    await navigateAndSettle(
+      chrome,
+      serverInfo.baseUrl,
+      "/5-virtualisation/5-6-scroll-preservation/end/index.html",
+      { minCards: 10, minSentinels: 2 },
+    );
     await waitForCards(chrome.evaluate, 10);
 
     // Scroll to bottom-observer twice to populate pool (20 cards) and trigger recycling
@@ -426,4 +706,232 @@ describe("Virtual list .card inset offsets and dynamic width calculation", () =>
       );
     }
   });
+
+  for (const route of SECTION_2_3_5_ROUTES) {
+    it(`eliminates sentinel, .card, and document overflow across desktop and mobile viewports in ${route.name}`, async () => {
+      await chrome.send("Emulation.setDeviceMetricsOverride", {
+        width: AUDIT_VIEWPORTS[0].width,
+        height: AUDIT_VIEWPORTS[0].height,
+        deviceScaleFactor: 1,
+        mobile: AUDIT_VIEWPORTS[0].mobile,
+      });
+
+      await navigateAndSettle(chrome, serverInfo.baseUrl, route.urlPath, {
+        minCards: route.minCards,
+        minSentinels: route.minSentinels,
+      });
+
+      for (const viewport of AUDIT_VIEWPORTS) {
+        await chrome.send("Emulation.setDeviceMetricsOverride", {
+          width: viewport.width,
+          height: viewport.height,
+          deviceScaleFactor: 1,
+          mobile: viewport.mobile,
+        });
+
+        const layout = await measureLayout(chrome.evaluate);
+        const expectedInset = 2 * layout.rootFontSize;
+
+        assert.ok(
+          layout.scrollWidth <= layout.innerWidth,
+          `Expected scrollWidth <= innerWidth on ${viewport.label} in ${route.name} (scrollWidth=${layout.scrollWidth}, innerWidth=${layout.innerWidth})`,
+        );
+
+        if (route.hasContainer === false) {
+          continue;
+        }
+
+        assert.ok(
+          layout.container !== null,
+          `Expected #container in ${route.name}`,
+        );
+        assert.ok(
+          layout.sentinels.length >= route.minSentinels,
+          `Expected at least ${route.minSentinels} sentinel(s) in ${route.name}`,
+        );
+        assert.ok(
+          layout.cards.length >= route.minCards,
+          `Expected at least ${route.minCards} card(s) in ${route.name}`,
+        );
+
+        if (route.gutterMode === "container-padded") {
+          assert.equal(layout.container.paddingLeft, `${expectedInset}px`);
+          assert.equal(layout.container.paddingRight, `${expectedInset}px`);
+          assert.equal(layout.container.rowGap, `${expectedInset}px`);
+          assert.equal(layout.list.rowGap, `${expectedInset}px`);
+        }
+
+        for (const sentinel of layout.sentinels) {
+          assert.ok(
+            sentinel.left >= layout.container.left - 0.5 &&
+              sentinel.right <= layout.container.right + 0.5,
+            `Sentinel #${sentinel.id} (${sentinel.left}..${sentinel.right}) overflowed #container (${layout.container.left}..${layout.container.right}) on ${viewport.label} in ${route.name}`,
+          );
+          if (route.gutterMode !== "unstyled") {
+            const leftGutter = sentinel.left - layout.container.left;
+            const rightGutter = layout.container.right - sentinel.right;
+            assert.ok(
+              Math.abs(leftGutter - expectedInset) < 0.5 &&
+                Math.abs(rightGutter - expectedInset) < 0.5,
+              `Expected symmetric ${expectedInset}px inline gutters on #${sentinel.id} in ${route.name} on ${viewport.label}, got left=${leftGutter}, right=${rightGutter}`,
+            );
+          }
+          if (route.gutterMode === "container-padded") {
+            assert.equal(sentinel.marginLeft, "0px");
+            assert.equal(sentinel.marginRight, "0px");
+          }
+        }
+
+        for (let i = 0; i < layout.cards.length; i++) {
+          const card = layout.cards[i];
+          assert.ok(
+            card.left >= layout.container.left - 0.5 &&
+              card.right <= layout.container.right + 0.5,
+            `Card ${card.index} (${card.left}..${card.right}) overflowed #container (${layout.container.left}..${layout.container.right}) on ${viewport.label} in ${route.name}`,
+          );
+          if (route.gutterMode !== "unstyled") {
+            const leftGutter = card.left - layout.container.left;
+            const rightGutter = layout.container.right - card.right;
+            assert.ok(
+              Math.abs(leftGutter - expectedInset) < 0.5 &&
+                Math.abs(rightGutter - expectedInset) < 0.5,
+              `Expected symmetric ${expectedInset}px inline gutters on card ${card.index} in ${route.name} on ${viewport.label}, got left=${leftGutter}, right=${rightGutter}`,
+            );
+          }
+          if (route.gutterMode === "container-padded") {
+            assert.equal(card.marginTop, "0px");
+            assert.equal(card.marginRight, "0px");
+            assert.equal(card.marginBottom, "0px");
+            assert.equal(card.marginLeft, "0px");
+            if (i > 0) {
+              const verticalGap = card.top - layout.cards[i - 1].bottom;
+              assert.ok(
+                Math.abs(verticalGap - expectedInset) < 0.5,
+                `Expected ${expectedInset}px vertical gap between cards ${i - 1} and ${i} in ${route.name}, got ${verticalGap}`,
+              );
+            }
+          }
+        }
+      }
+    });
+  }
+
+  for (const route of SECTION_4_GRID_ROUTES) {
+    it(`renders four non-overlapping .box grid tracks inside #container with 1rem mobile gutters in ${route.name}`, async () => {
+      await chrome.send("Emulation.setDeviceMetricsOverride", {
+        width: AUDIT_VIEWPORTS[0].width,
+        height: AUDIT_VIEWPORTS[0].height,
+        deviceScaleFactor: 1,
+        mobile: AUDIT_VIEWPORTS[0].mobile,
+      });
+
+      await navigateAndSettle(chrome, serverInfo.baseUrl, route.urlPath, {
+        minBoxes: 4,
+      });
+
+      for (const viewport of AUDIT_VIEWPORTS) {
+        await chrome.send("Emulation.setDeviceMetricsOverride", {
+          width: viewport.width,
+          height: viewport.height,
+          deviceScaleFactor: 1,
+          mobile: viewport.mobile,
+        });
+
+        const layout = await measureLayout(chrome.evaluate);
+        const expectedGap = 2 * layout.rootFontSize; // 2rem = 32px
+        const expectedMobileOuterGutter = layout.rootFontSize; // 1rem = 16px
+
+        assert.ok(
+          layout.scrollWidth <= layout.innerWidth,
+          `Expected scrollWidth <= innerWidth on ${viewport.label} in ${route.name} (scrollWidth=${layout.scrollWidth}, innerWidth=${layout.innerWidth})`,
+        );
+        assert.equal(
+          layout.boxes.length,
+          4,
+          `Expected 4 .box items in ${route.name}`,
+        );
+
+        for (const box of layout.boxes) {
+          assert.equal(box.marginTop, "0px");
+          assert.equal(box.marginRight, "0px");
+          assert.equal(box.marginBottom, "0px");
+          assert.equal(box.marginLeft, "0px");
+          assert.ok(
+            box.left >= layout.container.left - 0.5 &&
+              box.right <= layout.container.right + 0.5,
+            `Box ${box.label} (${box.left}..${box.right}) overflowed #container (${layout.container.left}..${layout.container.right}) on ${viewport.label} in ${route.name}`,
+          );
+        }
+
+        const [boxA, boxB, boxC, boxD] = layout.boxes;
+        assert.ok(
+          Math.abs(boxB.left - boxA.right - expectedGap) < 0.5,
+          `Expected ${expectedGap}px column gap between Box A and Box B on ${viewport.label} in ${route.name}, got ${boxB.left - boxA.right}`,
+        );
+        assert.ok(
+          Math.abs(boxD.left - boxC.right - expectedGap) < 0.5,
+          `Expected ${expectedGap}px column gap between Box C and Box D on ${viewport.label} in ${route.name}, got ${boxD.left - boxC.right}`,
+        );
+        assert.ok(
+          Math.abs(boxC.top - boxA.bottom - expectedGap) < 0.5,
+          `Expected ${expectedGap}px row gap between Box A and Box C on ${viewport.label} in ${route.name}, got ${boxC.top - boxA.bottom}`,
+        );
+        assert.ok(
+          Math.abs(boxD.top - boxB.bottom - expectedGap) < 0.5,
+          `Expected ${expectedGap}px row gap between Box B and Box D on ${viewport.label} in ${route.name}, got ${boxD.top - boxB.bottom}`,
+        );
+
+        if (viewport.width === 1280) {
+          assert.ok(
+            Math.abs(layout.container.width - 600) < 0.5,
+            `Expected 600px #container width on desktop in ${route.name}, got ${layout.container.width}`,
+          );
+          for (const box of layout.boxes) {
+            assert.ok(
+              box.width >= 150,
+              `Expected initial .box width >= 150px on desktop in ${route.name}, got ${box.width}`,
+            );
+          }
+        } else {
+          const leftOuterGutter = layout.container.left;
+          const rightOuterGutter = layout.innerWidth - layout.container.right;
+          assert.ok(
+            Math.abs(leftOuterGutter - expectedMobileOuterGutter) < 0.5 &&
+              Math.abs(rightOuterGutter - expectedMobileOuterGutter) < 0.5,
+            `Expected symmetric 1rem (${expectedMobileOuterGutter}px) outer mobile gutters on ${viewport.label} in ${route.name}, got left=${leftOuterGutter}, right=${rightOuterGutter}`,
+          );
+        }
+      }
+    });
+  }
+
+  for (const route of SECTION_1_DOM_ROUTES) {
+    it(`preserves container and document boundaries in ${route.name}`, async () => {
+      await navigateAndSettle(chrome, serverInfo.baseUrl, route.urlPath, {
+        minCards: route.minCards,
+      });
+
+      for (const viewport of AUDIT_VIEWPORTS) {
+        await chrome.send("Emulation.setDeviceMetricsOverride", {
+          width: viewport.width,
+          height: viewport.height,
+          deviceScaleFactor: 1,
+          mobile: viewport.mobile,
+        });
+
+        const layout = await measureLayout(chrome.evaluate);
+        assert.ok(
+          layout.scrollWidth <= layout.innerWidth,
+          `Expected scrollWidth <= innerWidth on ${viewport.label} in ${route.name}`,
+        );
+        for (const card of layout.cards) {
+          assert.ok(
+            card.left >= layout.container.left - 0.5 &&
+              card.right <= layout.container.right + 0.5,
+            `Card ${card.index} overflowed #container on ${viewport.label} in ${route.name}`,
+          );
+        }
+      }
+    });
+  }
 });
