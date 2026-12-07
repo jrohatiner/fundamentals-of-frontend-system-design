@@ -21,6 +21,7 @@
 .card__body {
   display: flex;
   flex-direction: row;
+  flex-wrap: wrap;
 }
 .card__body__image {
   width: 128px;
@@ -35,6 +36,8 @@
   );
 }
 .card__body__content {
+  min-width: 0;
+  overflow-wrap: break-word;
   padding: 0 1rem;
 }
 
@@ -54,7 +57,6 @@
 }
 #top-observer,
 #bottom-observer {
-  width: 100%;
   height: 100px;
   display: flex;
   flex-direction: column;

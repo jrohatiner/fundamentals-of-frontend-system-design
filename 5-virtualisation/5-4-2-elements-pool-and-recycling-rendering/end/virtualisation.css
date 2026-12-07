@@ -24,6 +24,10 @@
   position: absolute;
 }
 
+.card:not([data-y]) {
+  margin: 2rem auto;
+}
+
 .card:focus-within {
   z-index: 1;
 }
