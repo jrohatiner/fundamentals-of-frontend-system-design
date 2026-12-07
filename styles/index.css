@@ -10,6 +10,7 @@
 .card {
   background-color: Canvas;
   color: CanvasText;
+  contain: layout style;
   margin: 2rem;
   padding: 1.5rem 2rem;
   border: 8px solid lightgray;
@@ -17,6 +18,13 @@
   box-shadow:
     0 10px 20px rgba(0, 0, 0, 0.19),
     0 6px 6px rgba(0, 0, 0, 0.23);
+}
+#list .card {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 219.4375px;
+}
+#virtual-list .card {
+  content-visibility: visible;
 }
 .card__body {
   display: flex;
