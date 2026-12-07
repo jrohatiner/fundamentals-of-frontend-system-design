@@ -8,7 +8,8 @@ Exercises use native browser APIs, HTML, CSS, and ES modules without a bundler o
 
 ## Prerequisites & Local Setup
 
-- **Node.js**: Supported LTS versions (`18.x` or `20.x`; `>=18.18.0`).
+- **Node.js**: Supported LTS versions (`18.x` or `20.x`; `>=18.18.0`) for static validation (`npm run validate`), and **Node.js `22.x`** for running the full automated test suite (`npm test`, which relies on native `WebSocket` and `MockTimers` object options).
+- **Chrome / Chromium**: Required for browser-backed integration tests in `npm test`. Suites auto-detect standard system paths or respect the `CHROME_BIN` environment variable.
 - **Install dependencies** from the repository root:
 
 ```bash
@@ -43,12 +44,22 @@ Run all validation commands from the repository root. These commands execute in 
 
   Executes `prettier --check` on root configuration, workflow, script, and agent documentation files, followed by `scripts/check-format.mjs` to verify AST parseability (HTML, CSS, JS, JSON, YAML) and whitespace/line-ending hygiene (no tabs, CRLF, trailing whitespace, or conflict markers) across all repository files.
 
+- **Run all automated test suites serially** (requires Node.js `22.x` and Chrome/Chromium):
+
+  ```bash
+  npm test
+  ```
+
+  Executes `node --test --test-concurrency=1 --test-force-exit` across all 10 test suites without Chrome contention or exit hangs. Set `CHROME_BIN=/path/to/chrome` if Chrome is not installed at a default system path.
+
 ## CI Parity & Contribution Guidelines
 
-- Pull requests targeting `main` and pushes to `main` automatically run `.github/workflows/pull-request-validation.yml` across Node.js `18.x` and `20.x`.
+- Pull requests targeting `main` and pushes to `main` automatically run `.github/workflows/pull-request-validation.yml`:
+  - `Validate (Node.js 18.x)` and `Validate (Node.js 20.x)` run `npm run validate`.
+  - `Test (Node.js 22.x)` installs Chrome, exports `CHROME_BIN`, and runs `npm test` across all 10 test suites.
 - Consecutive pushes to an open pull request automatically cancel superseded in-progress workflow runs.
 - Preserve the zero-bundler workshop design: exercises in `begin/` and `end/` directories must continue to work directly in modern browsers using standard ES modules.
-- Always verify `npm run validate` exits with code `0` and leaves `git status` clean before opening or updating a pull request.
+- Always verify both `npm run validate` and `npm test` exit with code `0` and leave `git status` clean before opening or updating a pull request.
 
 # Contributor and Agent Guide (`AGENTS.md`)
 
@@ -114,11 +125,32 @@ Binary assets and plain-text files without Prettier parsers are listed in `.pret
 
 ## Running Automated Tests
 
-Execute the Node.js unit test suites using the built-in test runner:
+Requires **Node.js `22.x`** and a local **Chrome/Chromium** binary (auto-detected or configured via `CHROME_BIN`).
+
+Run the complete test suite serially from the repository root:
 
 ```bash
-node --test 5-virtualisation/5-6-scroll-preservation/end/virtual-list.test.js 5-virtualisation/5-6-scroll-preservation/end/virtual-list.test.mjs
+npm test
 ```
+
+To debug a single suite, pass its file path directly to `node --test --test-force-exit`:
+
+```bash
+node --test --test-force-exit <test-file>
+```
+
+All 10 test suites in this repository:
+
+- `3-mutation-observer/end/index.test.mjs`
+- `4-resize-observer/end/index.test.mjs`
+- `5-virtualisation/5-6-scroll-preservation/end/virtual-list-resize.test.mjs`
+- `5-virtualisation/5-6-scroll-preservation/end/virtual-list.test.js`
+- `5-virtualisation/5-6-scroll-preservation/end/virtual-list.test.mjs`
+- `5-virtualisation/5-6-scroll-preservation/end/virtualisation.css.test.mjs`
+- `tests/infinite-feed.test.js`
+- `utils/db.test.mjs`
+- `utils/observer.test.mjs`
+- `utils/virtual-list-helpers.test.mjs`
 
 # AGENTS.md
 
