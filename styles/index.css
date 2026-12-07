@@ -1,41 +1,80 @@
+:root {
+  color-scheme: light dark;
+  --card-gutter: 2rem;
+  --card-padding-block: 1.5rem;
+  --card-padding-inline: 2rem;
+  --card-border-width: 8px;
+  --card-radius: 2rem;
+  --card-avatar-size: 128px;
+  --card-gap: 1rem;
+  --virtual-card-gap: var(--card-gutter);
+}
+
 * {
   box-sizing: border-box;
 }
-#container {
+
+#container,
+.container {
   display: flex;
   flex-direction: column;
   width: 80%;
   margin: 0 auto;
 }
+
 .card {
+  container-type: inline-size;
   background-color: Canvas;
   color: CanvasText;
-  margin: 2rem;
-  padding: 1.5rem 2rem;
-  border: 8px solid lightgray;
-  border-radius: 2rem;
+  margin: var(--card-gutter);
+  padding: var(--card-padding-block) var(--card-padding-inline);
+  border: var(--card-border-width) solid lightgray;
+  border-radius: var(--card-radius);
   box-shadow:
     0 10px 20px rgba(0, 0, 0, 0.19),
     0 6px 6px rgba(0, 0, 0, 0.23);
-}
-.card__body {
-  display: flex;
-  flex-direction: row;
-}
-.card__body__image {
-  width: 128px;
-  height: 128px;
-  flex-shrink: 0;
-  border-radius: 100%;
-  margin: 1rem;
-  background: radial-gradient(
-    circle at 18.7% 37.8%,
-    rgb(250, 250, 250) 0%,
-    rgb(225, 234, 238) 90%
-  );
-}
-.card__body__content {
-  padding: 0 1rem;
+
+  & .card__body {
+    display: flex;
+    flex-direction: row;
+    gap: var(--card-gap);
+  }
+
+  & .card__body__image {
+    width: var(--card-avatar-size);
+    height: var(--card-avatar-size);
+    flex-shrink: 0;
+    border-radius: 100%;
+    background: radial-gradient(
+      circle at 18.7% 37.8%,
+      rgb(250, 250, 250) 0%,
+      rgb(225, 234, 238) 90%
+    );
+  }
+
+  & .card__body__content {
+    min-width: 0;
+    flex: 1 1 auto;
+    padding: 0 1rem;
+    overflow-wrap: break-word;
+  }
+
+  @container (max-width: 420px) {
+    & .card__body {
+      flex-direction: column;
+      align-items: flex-start;
+    }
+
+    & .card__body__image {
+      width: 72px;
+      height: 72px;
+    }
+
+    & .card__body__content {
+      width: 100%;
+      padding: 0;
+    }
+  }
 }
 
 [data-placeholder]:empty::before {
@@ -48,17 +87,19 @@
   background: rgba(0, 0, 255, 0.2);
   border: 2px dashed rgba(0, 0, 255, 0.2);
 }
+
 #bottom-observer {
   background: rgba(255, 0, 0, 0.2);
   border: 2px dashed rgba(255, 0, 0, 0.6);
 }
+
 #top-observer,
 #bottom-observer {
-  width: 100%;
+  width: calc(100% - (2 * var(--card-gutter)));
   height: 100px;
   display: flex;
   flex-direction: column;
   justify-content: center;
   align-items: center;
-  margin: 0 2rem;
+  margin: 0 var(--card-gutter);
 }

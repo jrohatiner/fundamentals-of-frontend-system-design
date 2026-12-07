@@ -1,0 +1,22 @@
+#container {
+  position: relative;
+}
+
+.card {
+  left: var(--card-gutter);
+  right: var(--card-gutter);
+  width: calc(100% - (2 * var(--card-gutter)));
+  margin: 0;
+}
+
+.card[data-y] {
+  position: absolute;
+}
+
+.card:focus-within {
+  z-index: 1;
+}
+
+#virtual-list {
+  position: relative;
+}

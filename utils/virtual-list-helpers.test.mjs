@@ -4,7 +4,12 @@ import { dirname, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { MARGIN, getList, y } from "./virtual-list-helpers.js";
+import {
+  MARGIN,
+  getList,
+  getVirtualCardGap,
+  y,
+} from "./virtual-list-helpers.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, "..");
@@ -67,6 +72,42 @@ describe("utils/virtual-list-helpers.js", () => {
   it("exports MARGIN constant equal to 16", () => {
     assert.equal(typeof MARGIN, "number");
     assert.equal(MARGIN, 16);
+  });
+
+  it("exports getVirtualCardGap resolving --virtual-card-gap in rem/px with MARGIN fallback", () => {
+    const prevGCS = globalThis.getComputedStyle;
+    const prevDoc = globalThis.document;
+    try {
+      const rootEl = new MockElement("html");
+      globalThis.document = { documentElement: rootEl };
+
+      globalThis.getComputedStyle = () => ({
+        fontSize: "16px",
+        getPropertyValue: (prop) =>
+          prop === "--virtual-card-gap" ? "2rem" : "",
+      });
+      assert.equal(getVirtualCardGap(), 32);
+
+      globalThis.getComputedStyle = () => ({
+        fontSize: "20px",
+        getPropertyValue: (prop) =>
+          prop === "--virtual-card-gap" ? "1.5rem" : "",
+      });
+      assert.equal(getVirtualCardGap(), 30);
+
+      globalThis.getComputedStyle = () => ({
+        fontSize: "16px",
+        getPropertyValue: (prop) =>
+          prop === "--virtual-card-gap" ? "40px" : "",
+      });
+      assert.equal(getVirtualCardGap(), 40);
+
+      delete globalThis.getComputedStyle;
+      assert.equal(getVirtualCardGap(), 2 * MARGIN);
+    } finally {
+      globalThis.getComputedStyle = prevGCS;
+      globalThis.document = prevDoc;
+    }
   });
 
   it("exports getList returning #virtual-list from document", () => {
