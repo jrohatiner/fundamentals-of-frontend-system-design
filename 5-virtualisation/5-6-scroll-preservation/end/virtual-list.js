@@ -3,6 +3,7 @@ import {
   resizeObserver,
 } from "../../../utils/observer.js";
 import { MARGIN, getList, y } from "../../../utils/virtual-list-helpers.js";
+import { getVirtualCardGap } from "../../../utils/virtual-list-helpers.js";
 
 const getObservers = () => [
   document.getElementById("top-observer"),
@@ -38,8 +39,9 @@ function adjustWindowScroll(scrollDelta) {
 }
 
 /**
- * Computes vertical separation between adjacent cards from computed CSS margins,
- * scaling automatically with root font-size (rem) and custom spacing overrides.
+ * Computes vertical separation between adjacent cards from computed CSS margins
+ * or the root `--virtual-card-gap` token, scaling automatically with root
+ * font-size (rem) and custom spacing overrides.
  *
  * @param element {HTMLElement | undefined}
  * @returns {number}
@@ -56,14 +58,10 @@ function getVerticalMargin(element) {
     if (maxMargin > 0) {
       return maxMargin;
     }
-    const root =
-      typeof document !== "undefined" ? document.documentElement : null;
-    if (root) {
-      const rootFontSize = parseFloat(getComputedStyle(root)?.fontSize);
-      if (Number.isFinite(rootFontSize) && rootFontSize > 0) {
-        return 2 * rootFontSize;
-      }
-    }
+    return getVirtualCardGap(
+      typeof document !== "undefined" ? document.documentElement : null,
+      2 * MARGIN,
+    );
   }
   return 2 * MARGIN;
 }
