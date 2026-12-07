@@ -7,12 +7,15 @@ const ROOT_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
 );
+const PRETTIER_IGNORE_PATH = path.join(ROOT_DIR, ".prettierignore");
 const IGNORED_DIRS = new Set([
   "node_modules",
   ".git",
   ".idea",
   ".cache",
   "coverage",
+  "dist",
+  "release-assets",
 ]);
 const TEXT_EXTENSIONS = new Set([
   ".js",
@@ -32,6 +35,7 @@ const PARSEABLE_EXTENSIONS = new Set([
   ".json",
   ".yml",
   ".yaml",
+  ".md",
 ]);
 const CONFLICT_MARKER_RE = new RegExp("^(<{7}|>{7})(\\s|$)", "m");
 
@@ -81,7 +85,19 @@ for (const filePath of files) {
       if (path.basename(filePath) === "package-lock.json") {
         JSON.parse(content);
       } else {
-        await prettier.format(content, { filepath: filePath });
+        const fileInfo = await prettier.getFileInfo(filePath, {
+          ignorePath: PRETTIER_IGNORE_PATH,
+        });
+        if (!fileInfo.ignored) {
+          const formatted = await prettier.format(content, {
+            filepath: filePath,
+          });
+          if (formatted !== content) {
+            errors.push(
+              `${relPath}: is not formatted according to Prettier (run \`npx prettier --write "${relPath}"\`).`,
+            );
+          }
+        }
       }
     } catch (error) {
       errors.push(`${relPath}: syntax/format parse error:\n${error.message}`);
