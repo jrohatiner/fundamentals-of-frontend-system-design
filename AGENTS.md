@@ -8,7 +8,7 @@ Exercises use native browser APIs, HTML, CSS, and ES modules without a bundler o
 
 ## Prerequisites & Local Setup
 
-- **Node.js**: Supported LTS versions (`18.x` or `20.x`; `>=18.18.0`).
+- **Node.js**: Supported LTS versions (`18.x`, `20.x`, or `22.x`; `>=18.18.0`). Use Node.js `22.x` when running `npm test` or reproducing release verification locally because the headless Chrome CDP browser tests rely on the built-in global `WebSocket` client.
 - **Install dependencies** from the repository root:
 
 ```bash
@@ -114,7 +114,23 @@ Binary assets and plain-text files without Prettier parsers are listed in `.pret
 
 ## Running Automated Tests
 
-Execute the Node.js unit test suites using the built-in test runner:
+Automated test suites require **Node.js `22.x`** (the headless Chrome CDP browser tests in `utils/observer.test.mjs` and `5-virtualisation/5-6-scroll-preservation/end/virtual-list-resize.test.mjs` use Node's built-in global `WebSocket` client, and expect a local Chrome/Chromium binary).
+
+Run the full automated test suite from the repository root:
+
+```bash
+npm test
+```
+
+Run the full pre-release verification gate locally (matching the `verify` job in `.github/workflows/release.yml`):
+
+```bash
+npm ci
+npm run validate
+npm test
+```
+
+To execute targeted test files directly with the built-in Node.js test runner:
 
 ```bash
 node --test 5-virtualisation/5-6-scroll-preservation/end/virtual-list.test.js 5-virtualisation/5-6-scroll-preservation/end/virtual-list.test.mjs
@@ -128,7 +144,9 @@ This repository contains the zero-bundler browser exercises for the **Fundamenta
 
 ## Local Packaging Commands
 
-To build isolated offline distribution bundles matching the GitHub Actions release matrix locally (without overwriting files across modules):
+Before packaging local release archives, run `npm ci && npm run validate && npm test` on Node.js `22.x`.
+
+To build deterministic, test-free offline distribution bundles matching the GitHub Actions release matrix locally (without overwriting files across modules):
 
 ```bash
 RELEASE_TAG="v1.0.0"
@@ -140,6 +158,9 @@ MODULES=(
   "5-virtualisation"
 )
 
+umask 022
+SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+
 rm -rf dist release-assets
 mkdir -p release-assets
 
@@ -150,17 +171,39 @@ for MODULE in "${MODULES[@]}"; do
   ARCHIVE_PATH="${MODULE_DIST_DIR}/${BUNDLE_NAME}.tar.gz"
 
   mkdir -p "$STAGE_DIR"
-  cp -R "$MODULE" styles utils README.md LICENSE "$STAGE_DIR/"
-  tar -C "${MODULE_DIST_DIR}/stage" -czf "$ARCHIVE_PATH" "$BUNDLE_NAME"
-  rm -rf "${MODULE_DIST_DIR}/stage"
+  cp -R -- "$MODULE" styles utils README.md LICENSE "$STAGE_DIR/"
+  find "$STAGE_DIR" -type f \( -name '*.test.js' -o -name '*.test.mjs' \) -delete
+  chmod -R u=rwX,go=rX "$STAGE_DIR"
 
-  cp "$ARCHIVE_PATH" "release-assets/${BUNDLE_NAME}.tar.gz"
+  LC_ALL=C TZ=UTC tar \
+    -C "${MODULE_DIST_DIR}/stage" \
+    --sort=name \
+    --mtime="@${SOURCE_DATE_EPOCH}" \
+    --owner=0 \
+    --group=0 \
+    --numeric-owner \
+    --pax-option=exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime \
+    --exclude='*.test.js' \
+    --exclude='*.test.mjs' \
+    -cf - "$BUNDLE_NAME" | gzip -n > "$ARCHIVE_PATH"
+
+  rm -rf -- "${MODULE_DIST_DIR}/stage"
+
+  ARCHIVE_ENTRIES="$(tar -tzf "$ARCHIVE_PATH")"
+  if grep -E '\.test\.m?js(/|$)' <<<"$ARCHIVE_ENTRIES" >&2; then
+    echo "Unexpected test files found in packaged archive: $ARCHIVE_PATH" >&2
+    exit 1
+  fi
+
+  cp -- "$ARCHIVE_PATH" "release-assets/${BUNDLE_NAME}.tar.gz"
 done
 ```
 
-Each generated archive (`release-assets/<module>-<tag>.tar.gz`) unpacks into `<module>-<tag>/` containing the module exercises alongside `styles/`, `utils/`, `README.md`, and `LICENSE` so relative browser ES module imports and stylesheet links work offline without a bundler.
+> **macOS note:** macOS ships BSD `tar` by default. To reproduce identical GNU `tar` headers and SHA-256 digests locally on macOS, install GNU tar (`brew install gnu-tar`) and replace `tar` with `gtar` in the archiving loop above.
 
-## SHA-256 Checksum Generation & Verification
+Each generated archive (`release-assets/<module>-<tag>.tar.gz`) unpacks into `<module>-<tag>/` containing the module exercises alongside `styles/`, `utils/`, `README.md`, and `LICENSE`—with all `*.test.js` and `*.test.mjs` (`node:test`) files stripped—so relative browser ES module imports and stylesheet links work offline without a bundler.
+
+## SHA-256 Checksum & Provenance Attestation Verification
 
 ### Generate `checksums.sha256` Locally
 
@@ -192,10 +235,28 @@ sha256sum --ignore-missing -c checksums.sha256
 
 > **macOS note:** If `sha256sum` is not installed, run `shasum -a 256 -c checksums.sha256`.
 
-Inspect archive contents before extraction:
+Inspect archive contents before extraction (and confirm zero `*.test.js` or `*.test.mjs` entries are bundled):
 
 ```bash
 tar -tzf release-assets/1-dom-v1.0.0.tar.gz
+```
+
+### Verify SLSA Build Provenance Attestations
+
+Published GitHub Release archives (`*.tar.gz`) and `checksums.sha256` carry signed SLSA build provenance attestations generated in CI. Verify a downloaded release asset with the [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify):
+
+```bash
+gh attestation verify release-assets/1-dom-v1.0.0.tar.gz \
+  --repo jrohatiner/fundamentals-of-frontend-system-design
+```
+
+Verify provenance across all five module tarballs and `checksums.sha256`:
+
+```bash
+for ASSET in release-assets/*.tar.gz release-assets/checksums.sha256; do
+  gh attestation verify "$ASSET" \
+    --repo jrohatiner/fundamentals-of-frontend-system-design
+done
 ```
 
 ## Release Workflow Triggers & Security Guardrails
@@ -203,6 +264,9 @@ tar -tzf release-assets/1-dom-v1.0.0.tar.gz
 The automated release pipeline is defined in `.github/workflows/release.yml`:
 
 - **Trigger:** Runs automatically only on `push` events for semantic version git tags matching `v*.*.*` (for example, `git tag v1.0.0 && git push origin v1.0.0`). Branch pushes and pull requests never trigger release asset publication.
-- **Least-Privilege Permissions:** Declares `permissions: contents: read` at the top level of the workflow so `package` and `checksums` jobs run with read-only access. Only the final `publish` job requests `permissions: contents: write` to create/upload GitHub Release assets.
+- **Pre-Release Verification Gate (`verify`):** Runs `npm ci`, `npm run validate`, and `npm test` on Node.js `22.x` with read-only `contents: read` permissions before `package` starts. Any lint, syntax, format, or browser test failure blocks `package`, `checksums`, and `publish`.
+- **Deterministic, Test-Free Packaging (`package`):** Excludes all `*.test.js` and `*.test.mjs` files, verifies zero test entries remain in `tar -tzf`, and normalizes tar sort order (`--sort=name`), commit timestamps (`--mtime`), file permissions, numeric owners (`--owner=0 --group=0 --numeric-owner`), PAX headers, and gzip headers (`gzip -n`) for reproducible SHA-256 digests.
+- **Least-Privilege Permissions:** Declares `permissions: contents: read` at the top level of the workflow so `verify`, `package`, and `checksums` jobs run with read-only access. Only the final `publish` job requests `contents: write`, `attestations: write`, and `id-token: write`.
+- **SLSA Build Provenance Attestations (`publish`):** Re-verifies `sha256sum -c checksums.sha256` and signs SLSA build provenance attestations for `release-assets/*.tar.gz` and `release-assets/checksums.sha256` via `actions/attest-build-provenance` before creating or uploading the GitHub Release.
 - **Injection Prevention:** Inline `bash` scripts never interpolate `${{ ... }}` expressions directly; untrusted context values such as `github.ref_name` are passed through `env:` (`RELEASE_TAG`, `MODULE`, `GH_REPO`) and validated against strict semantic version patterns.
 - **Artifact Isolation & Action Pinning:** Matrix builds stage into isolated `dist/<module>/` directories and upload distinct `workshop-module-<module>` artifacts using official `actions/*` steps pinned to immutable 40-character commit SHAs.
