@@ -472,7 +472,7 @@ test("ResizeObserver guards threshold state, avoids secondary loops, and elimina
     "Expected zero secondary loop deliveries when crossing below 150px",
   );
   assert.equal(crossedSmall.small, "true");
-  assert.equal(crossedSmall.borderRadius, "100%");
+  assert.equal(crossedSmall.borderRadius, "50% 50% 0px");
   assert.equal(crossedSmall.borderWidth, "4px");
   assert.equal(crossedSmall.computedBorderWidth, "4px");
   assert.deepEqual(crossedSmall.styleWrites.A, {
@@ -491,7 +491,7 @@ test("ResizeObserver guards threshold state, avoids secondary loops, and elimina
     const res = await resizeBox(0, w, h);
     assert.equal(res.deliveries.length, 1, `Expected 1 delivery at ${w}x${h}`);
     assert.equal(res.small, "true");
-    assert.equal(res.borderRadius, "100%");
+    assert.equal(res.borderRadius, "50% 50% 0px");
     assert.equal(res.borderWidth, "4px");
     assert.deepEqual(
       res.styleWrites.A,
@@ -514,8 +514,9 @@ test("ResizeObserver guards threshold state, avoids secondary loops, and elimina
     "Expected zero secondary loop deliveries when crossing to 150x150",
   );
   assert.equal(crossedExact150.small, "false");
-  assert.equal(crossedExact150.borderRadius, "unset");
-  assert.equal(crossedExact150.borderWidth, "unset");
+  assert.equal(crossedExact150.borderRadius, "");
+  assert.equal(crossedExact150.borderWidth, "");
+  assert.equal(crossedExact150.computedBorderWidth, "2px");
   assert.deepEqual(crossedExact150.styleWrites.A, {
     borderRadius: 2,
     borderWidth: 2,
@@ -533,7 +534,7 @@ test("ResizeObserver guards threshold state, avoids secondary loops, and elimina
 
   const boxBSmall = await resizeBox(1, 120, 120);
   assert.equal(boxBSmall.small, "true");
-  assert.equal(boxBSmall.borderRadius, "100%");
+  assert.equal(boxBSmall.borderRadius, "50% 50% 0px");
   assert.equal(boxBSmall.borderWidth, "4px");
   assert.deepEqual(boxBSmall.styleWrites.B, {
     borderRadius: 1,
@@ -599,7 +600,7 @@ test("Elements initializing below 150px or at exact 150px on first render handle
 
   // Box A initialized at 120x120 -> small styles applied on first notification
   assert.equal(firstRender.boxes[0].small, "true");
-  assert.equal(firstRender.boxes[0].borderRadius, "100%");
+  assert.equal(firstRender.boxes[0].borderRadius, "50% 50% 0px");
   assert.equal(firstRender.boxes[0].borderWidth, "4px");
   assert.equal(firstRender.boxes[0].computedBorderWidth, "4px");
   assert.deepEqual(firstRender.stats.styleWrites.A, {
@@ -703,7 +704,7 @@ test("ResizeObserver callback handles borderBoxSize arrays, single objects, and 
     `);
   await waitForCondition(
     chrome.evaluate,
-    `document.querySelectorAll('.box')[0].style.borderRadius === '100%'`,
+    `document.querySelectorAll('.box')[0].style.borderRadius === '50% 50% 0px'`,
   );
 
   const resizedSmallStyle = await chrome.evaluate(`({
@@ -713,7 +714,7 @@ test("ResizeObserver callback handles borderBoxSize arrays, single objects, and 
     })`);
   assert.deepEqual(resizedSmallStyle, {
     small: "true",
-    borderRadius: "100%",
+    borderRadius: "50% 50% 0px",
     borderWidth: "4px",
   });
 
@@ -726,8 +727,21 @@ test("ResizeObserver callback handles borderBoxSize arrays, single objects, and 
     `);
   await waitForCondition(
     chrome.evaluate,
-    `document.querySelectorAll('.box')[0].style.borderRadius === 'unset'`,
+    `document.querySelectorAll('.box')[0].dataset.small === 'false' && document.querySelectorAll('.box')[0].style.borderRadius === ''`,
   );
+
+  const resizedLargeStyle = await chrome.evaluate(`({
+        small: document.querySelectorAll('.box')[0].dataset.small,
+        borderRadius: document.querySelectorAll('.box')[0].style.borderRadius,
+        borderWidth: document.querySelectorAll('.box')[0].style.borderWidth,
+        computedBorderWidth: getComputedStyle(document.querySelectorAll('.box')[0]).borderTopWidth,
+    })`);
+  assert.deepEqual(resizedLargeStyle, {
+    small: "false",
+    borderRadius: "",
+    borderWidth: "",
+    computedBorderWidth: "2px",
+  });
 
   // 2. Verify simulated ResizeObserverEntry payloads directly against the registered callback.
   const simulatedResults = await chrome.evaluate(`
@@ -810,16 +824,16 @@ test("ResizeObserver callback handles borderBoxSize arrays, single objects, and 
 
             // Prime opposite states so every entry in the mixed batch actively transitions
             boxes[0].dataset.small = 'false';
-            boxes[0].style.borderRadius = 'unset';
-            boxes[0].style.borderWidth = 'unset';
+            boxes[0].style.borderRadius = '';
+            boxes[0].style.borderWidth = '';
             boxes[1].dataset.small = 'true';
-            boxes[1].style.borderRadius = '100%';
+            boxes[1].style.borderRadius = '50% 50% 0px';
             boxes[1].style.borderWidth = '4px';
             boxes[2].dataset.small = 'false';
-            boxes[2].style.borderRadius = 'unset';
-            boxes[2].style.borderWidth = 'unset';
+            boxes[2].style.borderRadius = '';
+            boxes[2].style.borderWidth = '';
             boxes[3].dataset.small = 'true';
-            boxes[3].style.borderRadius = '100%';
+            boxes[3].style.borderRadius = '50% 50% 0px';
             boxes[3].style.borderWidth = '4px';
 
             // Multi-entry mixed payload batch in a single callback invocation
@@ -843,8 +857,12 @@ test("ResizeObserver callback handles borderBoxSize arrays, single objects, and 
         })()
     `);
 
-  const CIRCLE = { small: "true", borderRadius: "100%", borderWidth: "4px" };
-  const UNSET = { small: "false", borderRadius: "unset", borderWidth: "unset" };
+  const CIRCLE = {
+    small: "true",
+    borderRadius: "50% 50% 0px",
+    borderWidth: "4px",
+  };
+  const UNSET = { small: "false", borderRadius: "", borderWidth: "" };
 
   assert.deepEqual(simulatedResults.arrayBelowThreshold, CIRCLE);
   assert.deepEqual(simulatedResults.arrayAtThreshold, UNSET);
@@ -928,7 +946,7 @@ test("ResizeObserver works end-to-end when engine omits borderBoxSize (Safari < 
 
       await waitForCondition(
         chrome.evaluate,
-        `document.querySelectorAll('.box')[0].style.borderRadius === '100%'`,
+        `document.querySelectorAll('.box')[0].style.borderRadius === '50% 50% 0px'`,
       );
 
       const boxStylesAfterShrink = await chrome.evaluate(`
@@ -940,7 +958,7 @@ test("ResizeObserver works end-to-end when engine omits borderBoxSize (Safari < 
             `);
 
       assert.deepEqual(boxStylesAfterShrink, [
-        { small: "true", borderRadius: "100%", borderWidth: "4px" },
+        { small: "true", borderRadius: "50% 50% 0px", borderWidth: "4px" },
         { small: "false", borderRadius: "", borderWidth: "" },
         { small: "false", borderRadius: "", borderWidth: "" },
         { small: "false", borderRadius: "", borderWidth: "" },
@@ -956,19 +974,21 @@ test("ResizeObserver works end-to-end when engine omits borderBoxSize (Safari < 
 
       await waitForCondition(
         chrome.evaluate,
-        `document.querySelectorAll('.box')[0].style.borderRadius === 'unset'`,
+        `document.querySelectorAll('.box')[0].dataset.small === 'false' && document.querySelectorAll('.box')[0].style.borderRadius === ''`,
       );
 
       const box0AfterEnlarge = await chrome.evaluate(`({
                 small: document.querySelectorAll('.box')[0].dataset.small,
                 borderRadius: document.querySelectorAll('.box')[0].style.borderRadius,
                 borderWidth: document.querySelectorAll('.box')[0].style.borderWidth,
+                computedBorderWidth: getComputedStyle(document.querySelectorAll('.box')[0]).borderTopWidth,
             })`);
 
       assert.deepEqual(box0AfterEnlarge, {
         small: "false",
-        borderRadius: "unset",
-        borderWidth: "unset",
+        borderRadius: "",
+        borderWidth: "",
+        computedBorderWidth: "2px",
       });
       assert.equal(
         chrome.exceptions.length,
@@ -979,4 +999,128 @@ test("ResizeObserver works end-to-end when engine omits borderBoxSize (Safari < 
       await chrome.close();
     }
   }
+});
+
+test("Mouse-dragging the bottom-right resize grip shrinks below 150px and enlarges back above 150px", async (t) => {
+  const { server, baseUrl } = await startStaticServer(REPO_ROOT);
+  const chrome = await launchHeadlessChrome();
+
+  t.after(async () => {
+    await chrome.close();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  await chrome.send("Page.enable");
+  await chrome.send("Runtime.enable");
+  await chrome.send("Page.navigate", {
+    url: `${baseUrl}/4-resize-observer/end/index.html`,
+  });
+
+  await waitForCondition(
+    chrome.evaluate,
+    `document.querySelectorAll('.box')[0]?.dataset.small === 'false'`,
+  );
+
+  async function dragResizeHandle(startX, startY, endX, endY, steps = 8) {
+    await chrome.send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: startX,
+      y: startY,
+      button: "none",
+      buttons: 0,
+    });
+    await chrome.send("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x: startX,
+      y: startY,
+      button: "left",
+      buttons: 1,
+      clickCount: 1,
+    });
+    for (let i = 1; i <= steps; i++) {
+      const x = startX + ((endX - startX) * i) / steps;
+      const y = startY + ((endY - startY) * i) / steps;
+      await chrome.send("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x,
+        y,
+        button: "left",
+        buttons: 1,
+      });
+    }
+    await chrome.send("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x: endX,
+      y: endY,
+      button: "left",
+      buttons: 0,
+      clickCount: 1,
+    });
+    await settleFrames(chrome.evaluate, 5);
+  }
+
+  async function readBox0State() {
+    return chrome.evaluate(`(() => {
+      const box = document.querySelectorAll('.box')[0];
+      const rect = box.getBoundingClientRect();
+      const cs = getComputedStyle(box);
+      return {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+        width: rect.width,
+        height: rect.height,
+        small: box.dataset.small,
+        borderRadius: box.style.borderRadius,
+        borderWidth: box.style.borderWidth,
+        computedBorderWidth: cs.borderTopWidth,
+        computedBottomRightRadius: cs.borderBottomRightRadius,
+      };
+    })()`);
+  }
+
+  const initial = await readBox0State();
+  assert.equal(initial.small, "false");
+  assert.equal(initial.computedBorderWidth, "2px");
+
+  // 1. Grab the bottom-right resize handle and drag to shrink Box A below 150x150
+  const shrinkStartX = initial.right - 8;
+  const shrinkStartY = initial.bottom - 8;
+  const shrinkEndX = initial.left + 120 - 8;
+  const shrinkEndY = initial.top + 120 - 8;
+  await dragResizeHandle(shrinkStartX, shrinkStartY, shrinkEndX, shrinkEndY);
+
+  const shrunk = await readBox0State();
+  assert.ok(
+    shrunk.width < 150 && shrunk.height < 150,
+    `Expected Box A to shrink below 150x150, got ${shrunk.width}x${shrunk.height}`,
+  );
+  assert.equal(shrunk.small, "true");
+  assert.equal(shrunk.borderRadius, "50% 50% 0px");
+  assert.equal(shrunk.borderWidth, "4px");
+  assert.equal(shrunk.computedBorderWidth, "4px");
+  assert.equal(shrunk.computedBottomRightRadius, "0px");
+
+  // 2. Grab the unclipped bottom-right resize grip (inside 4px border at 8px offset) and drag back above 150x150
+  const growStartX = shrunk.right - 8;
+  const growStartY = shrunk.bottom - 8;
+  const growEndX = shrunk.left + 200 - 8;
+  const growEndY = shrunk.top + 200 - 8;
+  await dragResizeHandle(growStartX, growStartY, growEndX, growEndY);
+
+  const enlarged = await readBox0State();
+  assert.ok(
+    enlarged.width >= 150 && enlarged.height >= 150,
+    `Expected Box A to enlarge back to >= 150x150, got ${enlarged.width}x${enlarged.height}`,
+  );
+  assert.equal(enlarged.small, "false");
+  assert.equal(enlarged.borderRadius, "");
+  assert.equal(enlarged.borderWidth, "");
+  assert.equal(enlarged.computedBorderWidth, "2px");
+  assert.equal(
+    chrome.exceptions.length,
+    0,
+    "Expected zero uncaught runtime exceptions during mouse-drag resize",
+  );
 });
