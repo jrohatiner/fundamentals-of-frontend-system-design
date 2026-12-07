@@ -118,6 +118,7 @@ Execute the Node.js unit test suites using the built-in test runner:
 
 ```bash
 node --test 5-virtualisation/5-6-scroll-preservation/end/virtual-list.test.js 5-virtualisation/5-6-scroll-preservation/end/virtual-list.test.mjs
+node --test scripts/workflow-hardening.test.mjs
 ```
 
 # AGENTS.md
