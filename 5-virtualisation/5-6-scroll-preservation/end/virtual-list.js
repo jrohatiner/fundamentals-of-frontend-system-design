@@ -1,13 +1,11 @@
+import { intersectionObserver } from "../../../utils/observer.js";
 import {
-  intersectionObserver,
-  resizeObserver,
-} from "../../../utils/observer.js";
-import { MARGIN, getList, y } from "../../../utils/virtual-list-helpers.js";
-
-const getObservers = () => [
-  document.getElementById("top-observer"),
-  document.getElementById("bottom-observer"),
-];
+  createResizeOffsetController,
+  getList,
+  getObservers,
+  getVerticalMargin,
+  y,
+} from "../../../utils/virtual-list-helpers.js";
 
 function getContainer() {
   return document.getElementById("container");
@@ -37,45 +35,25 @@ function adjustWindowScroll(scrollDelta) {
   }
 }
 
-/**
- * Computes vertical separation between adjacent cards from computed CSS margins,
- * scaling automatically with root font-size (rem) and custom spacing overrides.
- *
- * @param element {HTMLElement | undefined}
- * @returns {number}
- */
-function getVerticalMargin(element) {
-  if (typeof getComputedStyle === "function" && element) {
-    const style = getComputedStyle(element);
-    const marginTop = parseFloat(style?.marginTop);
-    const marginBottom = parseFloat(style?.marginBottom);
-    const maxMargin = Math.max(
-      Number.isFinite(marginTop) ? marginTop : 0,
-      Number.isFinite(marginBottom) ? marginBottom : 0,
-    );
-    if (maxMargin > 0) {
-      return maxMargin;
-    }
-    const root =
-      typeof document !== "undefined" ? document.documentElement : null;
-    if (root) {
-      const rootFontSize = parseFloat(getComputedStyle(root)?.fontSize);
-      if (Number.isFinite(rootFontSize) && rootFontSize > 0) {
-        return 2 * rootFontSize;
-      }
-    }
-  }
-  return 2 * MARGIN;
-}
-
 export class VirtualList {
   #hasMore = true;
   #isLoading = false;
   #onScroll = null;
-  #resizeObserver = null;
-  #cardSizes = new WeakMap();
-  #rafId = null;
   #minContainerHeight = 0;
+  #resizeController = createResizeOffsetController({
+    getPool: () => this.pool,
+    getStart: () => this.start,
+    onAfterWrite: ({ requiredHeight }) => {
+      const container = getContainer();
+      if (container && requiredHeight > this.#minContainerHeight) {
+        this.#minContainerHeight = requiredHeight;
+        container.style.minHeight = `${this.#minContainerHeight}px`;
+        if (container.style.height) {
+          container.style.height = `${this.#minContainerHeight}px`;
+        }
+      }
+    },
+  });
 
   get hasMore() {
     return this.#hasMore;
@@ -169,137 +147,6 @@ export class VirtualList {
   }
 
   /**
-   * Callback implementation for pooled card ResizeObserver
-   * @return {ResizeObserverCallback}
-   */
-  #handleResize() {
-    return (entries) => {
-      let changed = false;
-      for (const entry of entries) {
-        const borderBox = Array.isArray(entry.borderBoxSize)
-          ? entry.borderBoxSize[0]
-          : entry.borderBoxSize;
-        const inlineSize = borderBox?.inlineSize ?? entry.contentRect?.width;
-        const blockSize = borderBox?.blockSize ?? entry.contentRect?.height;
-        if (typeof blockSize === "number" && typeof inlineSize === "number") {
-          const prev = this.#cardSizes.get(entry.target);
-          if (
-            !prev ||
-            Math.abs(prev.blockSize - blockSize) > 0.01 ||
-            Math.abs(prev.inlineSize - inlineSize) > 0.01
-          ) {
-            this.#cardSizes.set(entry.target, { inlineSize, blockSize });
-            changed = true;
-          }
-        } else {
-          changed = true;
-        }
-      }
-      if (changed && this.pool.length > 0) {
-        this.#scheduleOffsetRecalculation();
-      }
-    };
-  }
-
-  /**
-   * Coalesces resize-driven offset recalculation into a single animation frame
-   * @return {void}
-   */
-  #scheduleOffsetRecalculation() {
-    if (this.#rafId != null) {
-      return;
-    }
-    const schedule =
-      typeof requestAnimationFrame === "function"
-        ? requestAnimationFrame
-        : (cb) => setTimeout(cb, 0);
-    this.#rafId = schedule(() => {
-      this.#rafId = null;
-      this.#recalculateOffsets();
-    });
-  }
-
-  /**
-   * Recalculates card and observer translateY offsets and grows #container min-height
-   * while batching all geometry reads before DOM writes.
-   * @return {void}
-   */
-  #recalculateOffsets() {
-    if (this.pool.length === 0) {
-      return;
-    }
-    const currentYValues = this.pool.map((el) => {
-      const currentY = y(el);
-      return currentY == null ? null : +currentY;
-    });
-    let positionedCount = 0;
-    while (
-      positionedCount < this.pool.length &&
-      currentYValues[positionedCount] != null
-    ) {
-      positionedCount++;
-    }
-    if (positionedCount === 0) {
-      return;
-    }
-
-    const container = getContainer();
-    const [topObserver, bottomObserver] = getObservers();
-
-    // Phase 1: Batch all DOM geometry and computed style reads before any writes
-    const verticalMargin = getVerticalMargin(this.pool[0]);
-    const heights = new Array(positionedCount);
-    for (let i = 0; i < positionedCount; i++) {
-      const rect = this.pool[i].getBoundingClientRect();
-      heights[i] = rect.height;
-      this.#cardSizes.set(this.pool[i], {
-        inlineSize: rect.width,
-        blockSize: rect.height,
-      });
-    }
-    const topObserverHeight = topObserver
-      ? topObserver.getBoundingClientRect().height
-      : 0;
-    const bottomObserverHeight = bottomObserver
-      ? bottomObserver.getBoundingClientRect().height
-      : 0;
-
-    // Phase 2: Compute target vertical positions in memory
-    const targetY = new Array(positionedCount);
-    targetY[0] = this.start === 0 ? 0 : currentYValues[0];
-    for (let i = 1; i < positionedCount; i++) {
-      targetY[i] = targetY[i - 1] + heights[i - 1] + verticalMargin;
-    }
-    const lastIdx = positionedCount - 1;
-    const bottomObserverY =
-      targetY[lastIdx] + heights[lastIdx] + verticalMargin;
-    const requiredHeight =
-      topObserverHeight + bottomObserverY + bottomObserverHeight;
-
-    // Phase 3: Batch DOM attribute, transform, and min-height writes
-    for (let i = 0; i < positionedCount; i++) {
-      if (Math.abs(currentYValues[i] - targetY[i]) > 0.01) {
-        const current = this.pool[i];
-        y(current, targetY[i]);
-        current.style.transform = `translateY(${targetY[i]}px)`;
-      }
-    }
-    if (topObserver) {
-      topObserver.style.transform = `translateY(${targetY[0]}px)`;
-    }
-    if (bottomObserver) {
-      bottomObserver.style.transform = `translateY(${bottomObserverY}px)`;
-    }
-    if (container && requiredHeight > this.#minContainerHeight) {
-      this.#minContainerHeight = requiredHeight;
-      container.style.minHeight = `${this.#minContainerHeight}px`;
-      if (container.style.height) {
-        container.style.height = `${this.#minContainerHeight}px`;
-      }
-    }
-  }
-
-  /**
    * Registers Events / Observers, this function is run after initial render
    * @returns void
    */
@@ -310,8 +157,7 @@ export class VirtualList {
       this.#handleIntersection(),
       {},
     );
-    this.#resizeObserver?.disconnect?.();
-    this.#resizeObserver = resizeObserver(this.pool, this.#handleResize());
+    this.#resizeController.connect();
     if (
       typeof window !== "undefined" &&
       typeof window.addEventListener === "function"
@@ -369,7 +215,7 @@ export class VirtualList {
         elements.forEach((el) => fragment.appendChild(el));
         this.pool.push(...elements);
         list.appendChild(fragment);
-        elements.forEach((el) => this.#resizeObserver?.observe(el));
+        this.#resizeController.observe(elements);
       } else {
         const [unchanged, recycled] = [
           this.pool.slice(this.props.pageSize, this.pool.length),
@@ -526,28 +372,19 @@ export class VirtualList {
       for (let i = Math.max(0, start - 1); i < end; i++) {
         const rect = this.pool[i].getBoundingClientRect();
         heights[i] = rect.height;
-        this.#cardSizes.set(this.pool[i], {
-          inlineSize: rect.width,
-          blockSize: rect.height,
-        });
+        this.#resizeController.recordSize(this.pool[i], rect);
       }
     } else {
       for (let i = end; i <= start; i++) {
         const rect = this.pool[i].getBoundingClientRect();
         heights[i] = rect.height;
-        this.#cardSizes.set(this.pool[i], {
-          inlineSize: rect.width,
-          blockSize: rect.height,
-        });
+        this.#resizeController.recordSize(this.pool[i], rect);
       }
     }
     if (heights[lastIndex] === undefined) {
       const rect = this.pool[lastIndex].getBoundingClientRect();
       heights[lastIndex] = rect.height;
-      this.#cardSizes.set(this.pool[lastIndex], {
-        inlineSize: rect.width,
-        blockSize: rect.height,
-      });
+      this.#resizeController.recordSize(this.pool[lastIndex], rect);
     }
     const topObserverHeight =
       direction === "down" && topObserver
