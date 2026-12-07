@@ -1,22 +1,10 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import http from "node:http";
-import os from "node:os";
-import path from "node:path";
 import { after, before, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, "../../..");
-
-const MIME_TYPES = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".mjs": "text/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".png": "image/png",
-};
+import {
+  launchHeadlessChrome,
+  startStaticServer,
+  waitForCondition,
+} from "../../../tests/helpers/cdp-harness.mjs";
 
 const EXERCISES = [
   {
@@ -39,192 +27,6 @@ const VIEWPORTS = [
   { label: "wide desktop (1432x900)", width: 1432, height: 900, mobile: false },
   { label: "narrow mobile (375x812)", width: 375, height: 812, mobile: false },
 ];
-
-function findChromeBinary() {
-  const candidates = [
-    process.env.CHROME_BIN,
-    "/usr/bin/google-chrome",
-    "/usr/bin/google-chrome-stable",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  ].filter(Boolean);
-
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) {
-      return candidate;
-    }
-  }
-  throw new Error(
-    "Could not find a Chrome/Chromium binary. Set CHROME_BIN to its path.",
-  );
-}
-
-function startStaticServer(rootDir) {
-  return new Promise((resolve, reject) => {
-    const server = http.createServer((req, res) => {
-      const urlPath = new URL(req.url, "http://127.0.0.1").pathname;
-      const resolvedPath = path.resolve(rootDir, `.${urlPath}`);
-      if (!resolvedPath.startsWith(rootDir) || !existsSync(resolvedPath)) {
-        res.writeHead(404);
-        res.end("Not found");
-        return;
-      }
-      const ext = path.extname(resolvedPath);
-      res.writeHead(200, {
-        "Content-Type": MIME_TYPES[ext] ?? "application/octet-stream",
-      });
-      res.end(readFileSync(resolvedPath));
-    });
-    server.on("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address();
-      resolve({ server, baseUrl: `http://127.0.0.1:${port}` });
-    });
-  });
-}
-
-async function launchHeadlessChrome() {
-  const chromeBin = findChromeBinary();
-  const userDataDir = mkdtempSync(
-    path.join(os.tmpdir(), "virtual-list-css-test-"),
-  );
-
-  const proc = spawn(
-    chromeBin,
-    [
-      "--headless",
-      "--no-sandbox",
-      "--disable-gpu",
-      "--disable-dev-shm-usage",
-      "--no-first-run",
-      "--no-default-browser-check",
-      `--user-data-dir=${userDataDir}`,
-      "--window-size=1280,800",
-      "--remote-debugging-port=0",
-      "about:blank",
-    ],
-    { stdio: ["ignore", "ignore", "pipe"], detached: true },
-  );
-
-  const debugPort = await new Promise((resolve, reject) => {
-    let stderr = "";
-    const timer = setTimeout(() => {
-      reject(
-        new Error(
-          `Timed out waiting for Chrome DevTools port. Stderr: ${stderr}`,
-        ),
-      );
-    }, 10_000);
-
-    proc.stderr.on("data", (chunk) => {
-      stderr += chunk.toString();
-      const match = stderr.match(
-        /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//,
-      );
-      if (match) {
-        clearTimeout(timer);
-        resolve(Number(match[1]));
-      }
-    });
-
-    proc.once("exit", (code) => {
-      clearTimeout(timer);
-      reject(
-        new Error(
-          `Chrome exited prematurely with code ${code}. Stderr: ${stderr}`,
-        ),
-      );
-    });
-  });
-
-  const targetsResponse = await fetch(
-    `http://127.0.0.1:${debugPort}/json/list`,
-  );
-  const targets = await targetsResponse.json();
-  const pageTarget = targets.find((target) => target.type === "page");
-  assert.ok(
-    pageTarget?.webSocketDebuggerUrl,
-    "Expected a debuggable page target",
-  );
-
-  const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener("open", resolve, { once: true });
-    ws.addEventListener("error", reject, { once: true });
-  });
-
-  let nextId = 1;
-  const pending = new Map();
-
-  ws.addEventListener("message", (event) => {
-    const message = JSON.parse(event.data);
-    if (message.id && pending.has(message.id)) {
-      const { resolve, reject } = pending.get(message.id);
-      pending.delete(message.id);
-      if (message.error) {
-        reject(new Error(message.error.message));
-      } else {
-        resolve(message.result);
-      }
-    }
-  });
-
-  function send(method, params = {}) {
-    const id = nextId++;
-    return new Promise((resolve, reject) => {
-      pending.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  }
-
-  async function evaluate(expression) {
-    const response = await send("Runtime.evaluate", {
-      expression,
-      awaitPromise: true,
-      returnByValue: true,
-    });
-    if (response.exceptionDetails) {
-      throw new Error(
-        response.exceptionDetails.exception?.description ??
-          response.exceptionDetails.text,
-      );
-    }
-    return response.result.value;
-  }
-
-  async function cleanup() {
-    try {
-      ws.close();
-    } catch {}
-    if (proc.exitCode === null) {
-      try {
-        process.kill(-proc.pid, "SIGKILL");
-      } catch {
-        proc.kill("SIGKILL");
-      }
-      await new Promise((resolve) => proc.once("exit", resolve));
-    }
-    proc.stderr.destroy();
-    rmSync(userDataDir, { recursive: true, force: true });
-  }
-
-  return { send, evaluate, cleanup };
-}
-
-async function waitForCards(evaluate, minCount = 10, timeoutMs = 8_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const count = await evaluate(
-      `document.querySelectorAll('#virtual-list .card').length`,
-    );
-    if (count >= minCount) {
-      return count;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  throw new Error(`Timed out waiting for at least ${minCount} .card elements`);
-}
 
 async function measureLayout(evaluate) {
   return evaluate(`(() => {
@@ -275,20 +77,13 @@ describe("Virtual list .card inset offsets and dynamic width calculation", () =>
   let chrome;
 
   before(async () => {
-    serverInfo = await startStaticServer(REPO_ROOT);
+    serverInfo = await startStaticServer();
     chrome = await launchHeadlessChrome();
-    await chrome.send("Page.enable");
-    await chrome.send("Runtime.enable");
   });
 
   after(async () => {
-    if (chrome) {
-      await chrome.cleanup();
-    }
-    if (serverInfo?.server) {
-      serverInfo.server.closeAllConnections?.();
-      serverInfo.server.close();
-    }
+    await chrome?.cleanup();
+    await serverInfo?.close();
   });
 
   for (const exercise of EXERCISES) {
@@ -303,7 +98,10 @@ describe("Virtual list .card inset offsets and dynamic width calculation", () =>
       await chrome.send("Page.navigate", {
         url: `${serverInfo.baseUrl}${exercise.urlPath}`,
       });
-      await waitForCards(chrome.evaluate, 10);
+      await waitForCondition(
+        chrome.evaluate,
+        `document.querySelectorAll('#virtual-list .card').length >= 10`,
+      );
 
       for (const viewport of VIEWPORTS) {
         await chrome.send("Emulation.setDeviceMetricsOverride", {
@@ -367,7 +165,10 @@ describe("Virtual list .card inset offsets and dynamic width calculation", () =>
     await chrome.send("Page.navigate", {
       url: `${serverInfo.baseUrl}/5-virtualisation/5-6-scroll-preservation/end/index.html`,
     });
-    await waitForCards(chrome.evaluate, 10);
+    await waitForCondition(
+      chrome.evaluate,
+      `document.querySelectorAll('#virtual-list .card').length >= 10`,
+    );
 
     // Scroll to bottom-observer twice to populate pool (20 cards) and trigger recycling
     for (let step = 0; step < 2; step++) {
