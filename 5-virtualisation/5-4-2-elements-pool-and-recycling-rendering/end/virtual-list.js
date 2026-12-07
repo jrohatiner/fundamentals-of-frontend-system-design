@@ -41,9 +41,28 @@ function getVerticalMargin(element) {
 }
 
 export class VirtualList {
+  #hasMore = true;
+  #isLoading = false;
+  #generation = 0;
   #resizeObserver = null;
   #cardSizes = new WeakMap();
   #rafId = null;
+
+  get hasMore() {
+    return this.#hasMore;
+  }
+
+  set hasMore(value) {
+    this.#hasMore = Boolean(value);
+  }
+
+  get isLoading() {
+    return this.#isLoading;
+  }
+
+  set isLoading(value) {
+    this.#isLoading = Boolean(value);
+  }
 
   /**
    * @param root {HTMLElement}
@@ -61,6 +80,7 @@ export class VirtualList {
     this.root = root;
     this.pool = [];
     this.poolLimit = this.props.pageSize * 2;
+    this.observer = null;
   }
 
   /**
@@ -80,11 +100,39 @@ export class VirtualList {
   }
 
   /**
+   * Disconnects active observers and cancels pending animation frames across
+   * re-renders or teardown.
+   * @returns {void}
+   */
+  destroy() {
+    this.#generation++;
+    if (this.#rafId != null) {
+      if (typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(this.#rafId);
+      } else {
+        clearTimeout(this.#rafId);
+      }
+      this.#rafId = null;
+    }
+    this.observer?.disconnect?.();
+    this.observer = null;
+    this.#resizeObserver?.disconnect?.();
+    this.#resizeObserver = null;
+    this.#isLoading = false;
+  }
+
+  /**
    * Renders the content to the provided root container and runs
    * any additional side effects
    * @returns void
    */
   render() {
+    this.destroy();
+    this.start = 0;
+    this.end = 0;
+    this.pool = [];
+    this.#hasMore = true;
+    this.#cardSizes = new WeakMap();
     this.root.innerHTML = this.toHTML();
     this.#effect();
   }
@@ -94,7 +142,13 @@ export class VirtualList {
    * @returns void
    */
   #effect() {
-    intersectionObserver(getObservers(), this.#handleIntersection(), {});
+    this.observer?.disconnect?.();
+    this.observer = intersectionObserver(
+      getObservers(),
+      this.#handleIntersection(),
+      {},
+    );
+    this.#resizeObserver?.disconnect?.();
     this.#resizeObserver = resizeObserver(this.pool, this.#handleResize());
   }
 
@@ -218,13 +272,19 @@ export class VirtualList {
    */
   #handleIntersection() {
     return (entries) => {
+      if (this.#isLoading) {
+        return;
+      }
       for (const entry of entries) {
+        if (this.#isLoading) {
+          return;
+        }
         if (entry.isIntersecting) {
           const id = entry.target.id;
           if (id === "top-observer") {
             void this.#handleTopObserver();
-          } else if (id === "bottom-observer") {
-            void this.#handleBottomObserver();
+          } else if (id === "bottom-observer" && this.#hasMore) {
+            void this.#handleBottomObserver().catch(() => {});
           }
         }
       }
@@ -242,29 +302,72 @@ export class VirtualList {
    * @returns Promise<void>
    */
   async #handleBottomObserver() {
-    const [list] = [getList()];
-    const data = await this.props.getPage(this.end++);
-    if (!data?.length) {
-      this.end--;
+    if (!this.#hasMore || this.#isLoading) {
       return;
     }
-    if (this.pool.length < this.poolLimit) {
-      const fragment = new DocumentFragment();
-      const elements = data.map((datum) => this.props.getTemplate(datum));
-      elements.forEach((el) => fragment.appendChild(el));
-      this.pool.push(...elements);
-      list.appendChild(fragment);
-      elements.forEach((el) => this.#resizeObserver?.observe(el));
-    } else {
-      const [unchanged, recycled] = [
-        this.pool.slice(this.props.pageSize, this.pool.length),
-        this.pool.slice(0, this.props.pageSize),
-      ];
-      this.pool = [...unchanged, ...recycled];
-      this.#updateData(recycled, data);
-      this.start++;
+    const generation = this.#generation;
+    this.#isLoading = true;
+    const [, bottomObserver] = getObservers();
+    if (bottomObserver) {
+      bottomObserver.textContent = "Loading";
     }
-    this.#updateElement("down");
+    try {
+      const [list] = [getList()];
+      const data = await this.props.getPage(this.end);
+      if (generation !== this.#generation) {
+        return;
+      }
+      if (!Array.isArray(data) || data.length === 0) {
+        this.#hasMore = false;
+        if (bottomObserver) {
+          bottomObserver.textContent = "End of feed";
+          this.observer?.unobserve?.(bottomObserver);
+        }
+        return;
+      }
+      if (data.length < this.props.pageSize) {
+        this.#hasMore = false;
+        if (bottomObserver) {
+          bottomObserver.textContent = "End of feed";
+          this.observer?.unobserve?.(bottomObserver);
+        }
+        if (this.pool.length >= this.poolLimit) {
+          return;
+        }
+      }
+      this.end++;
+      if (this.pool.length < this.poolLimit) {
+        const fragment = new DocumentFragment();
+        const elements = data.map((datum) => this.props.getTemplate(datum));
+        elements.forEach((el) => fragment.appendChild(el));
+        this.pool.push(...elements);
+        list.appendChild(fragment);
+        elements.forEach((el) => this.#resizeObserver?.observe(el));
+      } else {
+        const [unchanged, recycled] = [
+          this.pool.slice(this.props.pageSize, this.pool.length),
+          this.pool.slice(0, this.props.pageSize),
+        ];
+        this.pool = [...unchanged, ...recycled];
+        this.#updateData(recycled, data);
+        this.start++;
+      }
+      this.#updateElement("down");
+      if (this.#hasMore && bottomObserver) {
+        bottomObserver.textContent = "Bottom Observer";
+      }
+    } finally {
+      if (generation === this.#generation) {
+        this.#isLoading = false;
+        if (
+          this.#hasMore &&
+          bottomObserver &&
+          bottomObserver.textContent === "Loading"
+        ) {
+          bottomObserver.textContent = "Bottom Observer";
+        }
+      }
+    }
   }
 
   /**
@@ -335,10 +438,14 @@ export class VirtualList {
       }
     }
 
-    topObserver.style.transform = `translateY(${yValues[0]}px)`;
+    if (topObserver) {
+      topObserver.style.transform = `translateY(${yValues[0]}px)`;
+    }
     const bottomObserverY =
       yValues[lastIndex] + heights[lastIndex] + verticalMargin;
-    bottomObserver.style.transform = `translateY(${bottomObserverY}px)`;
+    if (bottomObserver) {
+      bottomObserver.style.transform = `translateY(${bottomObserverY}px)`;
+    }
   }
 
   /**
@@ -346,7 +453,9 @@ export class VirtualList {
    */
   #updateData(elements, data) {
     for (let i = 0; i < elements.length; i++) {
-      this.props.updateTemplate(elements[i], data[i]);
+      if (data?.[i] !== undefined) {
+        this.props.updateTemplate(elements[i], data[i]);
+      }
     }
   }
 }

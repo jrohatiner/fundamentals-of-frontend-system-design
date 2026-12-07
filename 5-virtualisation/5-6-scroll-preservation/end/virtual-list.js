@@ -71,6 +71,9 @@ function getVerticalMargin(element) {
 export class VirtualList {
   #hasMore = true;
   #isLoading = false;
+  #isLoadingTop = false;
+  #pendingUpwardCheck = false;
+  #generation = 0;
   #onScroll = null;
   #resizeObserver = null;
   #cardSizes = new WeakMap();
@@ -131,14 +134,50 @@ export class VirtualList {
   }
 
   /**
+   * Disconnects active observers, cancels pending animation frames, and removes
+   * window scroll listeners to prevent leaks across re-renders or teardown.
+   * @returns {void}
+   */
+  destroy() {
+    this.#generation++;
+    if (this.#rafId != null) {
+      if (typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(this.#rafId);
+      } else {
+        clearTimeout(this.#rafId);
+      }
+      this.#rafId = null;
+    }
+    this.observer?.disconnect?.();
+    this.observer = null;
+    this.#resizeObserver?.disconnect?.();
+    this.#resizeObserver = null;
+    if (
+      this.#onScroll &&
+      typeof window !== "undefined" &&
+      typeof window.removeEventListener === "function"
+    ) {
+      window.removeEventListener("scroll", this.#onScroll);
+    }
+    this.#onScroll = null;
+    this.#isLoading = false;
+    this.#isLoadingTop = false;
+    this.#pendingUpwardCheck = false;
+  }
+
+  /**
    * Renders the content to the provided root container and runs
    * any additional side effects
    * @returns void
    */
   render() {
+    this.destroy();
+    this.start = 0;
+    this.end = 0;
+    this.pool = [];
     this.#hasMore = true;
-    this.#isLoading = false;
     this.#minContainerHeight = 0;
+    this.#cardSizes = new WeakMap();
     this.root.innerHTML = this.toHTML();
     this.#effect();
   }
@@ -247,6 +286,8 @@ export class VirtualList {
     const [topObserver, bottomObserver] = getObservers();
 
     // Phase 1: Batch all DOM geometry and computed style reads before any writes
+    const currentScrollY =
+      typeof window !== "undefined" ? (window.scrollY ?? 0) : null;
     const verticalMargin = getVerticalMargin(this.pool[0]);
     const heights = new Array(positionedCount);
     for (let i = 0; i < positionedCount; i++) {
@@ -275,6 +316,12 @@ export class VirtualList {
       targetY[lastIdx] + heights[lastIdx] + verticalMargin;
     const requiredHeight =
       topObserverHeight + bottomObserverY + bottomObserverHeight;
+    const topObserverY =
+      this.#isLoadingTop &&
+      currentScrollY != null &&
+      currentScrollY < targetY[0]
+        ? Math.max(0, currentScrollY)
+        : targetY[0];
 
     // Phase 3: Batch DOM attribute, transform, and min-height writes
     for (let i = 0; i < positionedCount; i++) {
@@ -285,7 +332,7 @@ export class VirtualList {
       }
     }
     if (topObserver) {
-      topObserver.style.transform = `translateY(${targetY[0]}px)`;
+      topObserver.style.transform = `translateY(${topObserverY}px)`;
     }
     if (bottomObserver) {
       bottomObserver.style.transform = `translateY(${bottomObserverY}px)`;
@@ -320,11 +367,18 @@ export class VirtualList {
         window.removeEventListener("scroll", this.#onScroll);
       }
       this.#onScroll = () => {
-        if (this.start > 0 && !this.#isLoading && this.pool.length > 0) {
-          const topY = +(y(this.pool[0]) ?? 0);
-          if ((window.scrollY ?? 0) < topY) {
+        if (this.start <= 0 || this.pool.length === 0) {
+          return;
+        }
+        const topY = +(y(this.pool[0]) ?? 0);
+        if ((window.scrollY ?? 0) < topY) {
+          if (this.#isLoading) {
+            this.#pendingUpwardCheck = true;
+          } else {
             void this.#handleTopObserver().catch(() => {});
           }
+        } else {
+          this.#pendingUpwardCheck = false;
         }
       };
       window.addEventListener("scroll", this.#onScroll, { passive: true });
@@ -339,23 +393,31 @@ export class VirtualList {
     if (!this.#hasMore || this.#isLoading) {
       return;
     }
+    const generation = this.#generation;
     this.#isLoading = true;
+    const [, bottomObserver] = getObservers();
+    if (bottomObserver) {
+      bottomObserver.textContent = "Loading";
+    }
     try {
       const container = getContainer();
       const list = getList();
       const data = await this.props.getPage(this.end);
+      if (generation !== this.#generation) {
+        return;
+      }
       if (!Array.isArray(data) || data.length === 0) {
         this.#hasMore = false;
-        const [, bottomObserver] = getObservers();
         if (bottomObserver) {
+          bottomObserver.textContent = "End of feed";
           this.observer?.unobserve?.(bottomObserver);
         }
         return;
       }
       if (data.length < this.props.pageSize) {
         this.#hasMore = false;
-        const [, bottomObserver] = getObservers();
         if (bottomObserver) {
+          bottomObserver.textContent = "End of feed";
           this.observer?.unobserve?.(bottomObserver);
         }
         if (this.pool.length >= this.poolLimit) {
@@ -381,12 +443,35 @@ export class VirtualList {
         this.start++;
       }
       this.#updateElement("down");
+      if (this.#hasMore && bottomObserver) {
+        bottomObserver.textContent = "Bottom Observer";
+      }
       const syncedHeight = syncContainerHeight(container);
       if (syncedHeight > 0) {
         this.#minContainerHeight = syncedHeight;
       }
     } finally {
-      this.#isLoading = false;
+      if (generation === this.#generation) {
+        this.#isLoading = false;
+        if (
+          this.#hasMore &&
+          bottomObserver &&
+          bottomObserver.textContent === "Loading"
+        ) {
+          bottomObserver.textContent = "Bottom Observer";
+        }
+        if (this.#pendingUpwardCheck) {
+          this.#pendingUpwardCheck = false;
+          if (
+            typeof window !== "undefined" &&
+            this.start > 0 &&
+            this.pool.length > 0 &&
+            (window.scrollY ?? 0) < +(y(this.pool[0]) ?? 0)
+          ) {
+            void this.#handleTopObserver().catch(() => {});
+          }
+        }
+      }
     }
   }
 
@@ -398,59 +483,116 @@ export class VirtualList {
     if (this.start <= 0 || this.#isLoading) {
       return;
     }
+    const generation = this.#generation;
     this.#isLoading = true;
+    this.#isLoadingTop = true;
+    this.#pendingUpwardCheck = false;
+    const [topObserver] = getObservers();
+    let pinnedTopObserver = false;
+    if (topObserver) {
+      topObserver.textContent = "Loading";
+      if (typeof window !== "undefined" && this.pool.length > 0) {
+        const currentTopY = +(y(this.pool[0]) ?? 0);
+        const currentScrollY = window.scrollY ?? 0;
+        if (currentScrollY < currentTopY) {
+          topObserver.style.transform = `translateY(${Math.max(0, currentScrollY)}px)`;
+          pinnedTopObserver = true;
+        }
+      }
+    }
     try {
       const container = getContainer();
-      const data = await this.props.getPage(this.start - 1);
-      if (!Array.isArray(data) || data.length === 0) {
-        return;
-      }
-      this.start--;
-      const recycleCount = Math.min(
-        data.length,
-        this.props.pageSize,
-        this.pool.length,
-      );
-      const [recycled, unchanged] = [
-        this.pool.slice(this.pool.length - recycleCount, this.pool.length),
-        this.pool.slice(0, this.pool.length - recycleCount),
-      ];
-      this.#blurActiveInRecycled(recycled);
-      this.pool = [...recycled, ...unchanged];
-      this.#updateData(recycled, data);
-      const { anchorDelta, topY } = this.#updateElement("up", recycleCount);
-      this.end--;
-      const wasExhausted = !this.#hasMore;
-      this.#hasMore = true;
-      if (wasExhausted) {
-        const [, bottomObserver] = getObservers();
-        if (bottomObserver) {
-          this.observer?.observe?.(bottomObserver);
+      while (this.start > 0) {
+        const previousTopY = this.pool.length > 0 ? +(y(this.pool[0]) ?? 0) : 0;
+        const data = await this.props.getPage(this.start - 1);
+        if (generation !== this.#generation) {
+          return;
         }
-      }
-
-      let syncedHeight = 0;
-      if (typeof window !== "undefined") {
-        const currentScrollY = window.scrollY ?? 0;
-        const targetScrollY = Math.max(topY, currentScrollY + anchorDelta);
-        const scrollDelta = targetScrollY - currentScrollY;
-        if (scrollDelta > 0) {
-          syncedHeight = syncContainerHeight(container);
-          adjustWindowScroll(scrollDelta);
-        } else {
-          if (scrollDelta < 0) {
-            adjustWindowScroll(scrollDelta);
+        if (!Array.isArray(data) || data.length === 0) {
+          break;
+        }
+        this.start--;
+        const recycleCount = Math.min(
+          data.length,
+          this.props.pageSize,
+          this.pool.length,
+        );
+        const [recycled, unchanged] = [
+          this.pool.slice(this.pool.length - recycleCount, this.pool.length),
+          this.pool.slice(0, this.pool.length - recycleCount),
+        ];
+        this.#blurActiveInRecycled(recycled);
+        this.pool = [...recycled, ...unchanged];
+        this.#updateData(recycled, data);
+        const { anchorDelta, topY } = this.#updateElement("up", recycleCount);
+        pinnedTopObserver = false;
+        this.end--;
+        const wasExhausted = !this.#hasMore;
+        this.#hasMore = true;
+        if (wasExhausted) {
+          const [, bottomObserver] = getObservers();
+          if (bottomObserver) {
+            bottomObserver.textContent = "Bottom Observer";
+            this.observer?.observe?.(bottomObserver);
           }
+        }
+
+        let syncedHeight = 0;
+        if (typeof window !== "undefined") {
+          const currentScrollY = window.scrollY ?? 0;
+          const viewportHeight = Number.isFinite(window.innerHeight)
+            ? window.innerHeight
+            : 0;
+          const isAboveRenderedCards =
+            currentScrollY <= 0 ||
+            (viewportHeight > 0
+              ? currentScrollY + viewportHeight <= previousTopY
+              : currentScrollY < previousTopY);
+          const targetScrollY = isAboveRenderedCards
+            ? currentScrollY
+            : Math.max(0, currentScrollY + anchorDelta);
+          const scrollDelta = targetScrollY - currentScrollY;
+          if (scrollDelta > 0) {
+            syncedHeight = syncContainerHeight(container);
+            adjustWindowScroll(scrollDelta);
+          } else {
+            if (scrollDelta < 0) {
+              adjustWindowScroll(scrollDelta);
+            }
+            syncedHeight = syncContainerHeight(container);
+          }
+        } else {
           syncedHeight = syncContainerHeight(container);
         }
-      } else {
-        syncedHeight = syncContainerHeight(container);
-      }
-      if (syncedHeight > 0) {
-        this.#minContainerHeight = syncedHeight;
+        if (syncedHeight > 0) {
+          this.#minContainerHeight = syncedHeight;
+        }
+
+        if (
+          typeof window !== "undefined" &&
+          this.start > 0 &&
+          (window.scrollY ?? 0) < topY
+        ) {
+          if (topObserver) {
+            topObserver.textContent = "Loading";
+            topObserver.style.transform = `translateY(${Math.max(0, window.scrollY ?? 0)}px)`;
+            pinnedTopObserver = true;
+          }
+          continue;
+        }
+        break;
       }
     } finally {
-      this.#isLoading = false;
+      if (generation === this.#generation) {
+        this.#isLoading = false;
+        this.#isLoadingTop = false;
+        if (topObserver) {
+          topObserver.textContent = "Top Observer";
+          if (pinnedTopObserver && this.pool.length > 0) {
+            topObserver.style.transform = `translateY(${+(y(this.pool[0]) ?? 0)}px)`;
+          }
+        }
+      }
     }
   }
 

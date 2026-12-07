@@ -22,6 +22,26 @@ function getList() {
  */
 
 export class VirtualList {
+  #hasMore = true;
+  #isLoading = false;
+  #generation = 0;
+
+  get hasMore() {
+    return this.#hasMore;
+  }
+
+  set hasMore(value) {
+    this.#hasMore = Boolean(value);
+  }
+
+  get isLoading() {
+    return this.#isLoading;
+  }
+
+  set isLoading(value) {
+    this.#isLoading = Boolean(value);
+  }
+
   /**
    * @param root {HTMLElement}
    * @param props {{
@@ -36,6 +56,7 @@ export class VirtualList {
     this.root = root;
     this.start = 0;
     this.end = 0;
+    this.observer = null;
   }
   /**
    * Returns an HTML Representation of the component, should have the following structure:
@@ -54,11 +75,26 @@ export class VirtualList {
   }
 
   /**
+   * Disconnects active observers across re-renders or teardown.
+   * @returns {void}
+   */
+  destroy() {
+    this.#generation++;
+    this.observer?.disconnect?.();
+    this.observer = null;
+    this.#isLoading = false;
+  }
+
+  /**
    * Renders the content to the provided root container and runs
    * any additional side effects
    * @returns void
    */
   render() {
+    this.destroy();
+    this.start = 0;
+    this.end = 0;
+    this.#hasMore = true;
     this.root.innerHTML = this.toHTML();
     this.#effect();
   }
@@ -68,7 +104,12 @@ export class VirtualList {
    * @returns void
    */
   #effect() {
-    intersectionObserver(getObservers(), this.#handleIntersection(), {});
+    this.observer?.disconnect?.();
+    this.observer = intersectionObserver(
+      getObservers(),
+      this.#handleIntersection(),
+      {},
+    );
   }
 
   /**
@@ -77,13 +118,19 @@ export class VirtualList {
    */
   #handleIntersection() {
     return (entries) => {
+      if (this.#isLoading) {
+        return;
+      }
       for (const entry of entries) {
+        if (this.#isLoading) {
+          return;
+        }
         if (entry.isIntersecting) {
           const id = entry.target.id;
           if (id === "top-observer") {
             void this.#handleTopObserver();
-          } else if (id === "bottom-observer") {
-            void this.#handleBottomObserver();
+          } else if (id === "bottom-observer" && this.#hasMore) {
+            void this.#handleBottomObserver().catch(() => {});
           }
         }
       }
@@ -95,13 +142,63 @@ export class VirtualList {
    * @returns Promise<void>
    */
   async #handleBottomObserver() {
-    const list = getList();
-    const data = await this.props.getPage(this.end++);
-    const fragment = new DocumentFragment();
-    data
-      .map((datum) => this.props.getTemplate(undefined, datum))
-      .forEach((el) => fragment.appendChild(el));
-    list.appendChild(fragment);
+    if (!this.#hasMore || this.#isLoading) {
+      return;
+    }
+    const generation = this.#generation;
+    this.#isLoading = true;
+    const bottomObserver = document.getElementById("bottom-observer");
+    if (bottomObserver) {
+      bottomObserver.textContent = "Loading";
+    }
+    try {
+      const list = getList();
+      const data = await this.props.getPage(this.end);
+      if (generation !== this.#generation) {
+        return;
+      }
+      if (!Array.isArray(data) || data.length === 0) {
+        this.#hasMore = false;
+        if (bottomObserver) {
+          bottomObserver.textContent = "End of feed";
+          this.observer?.unobserve?.(bottomObserver);
+        }
+        return;
+      }
+      this.end++;
+      const fragment = new DocumentFragment();
+      data
+        .map((datum) =>
+          this.props.getTemplate.length >= 2
+            ? this.props.getTemplate(undefined, datum)
+            : this.props.getTemplate(datum),
+        )
+        .forEach((el) => fragment.appendChild(el));
+      list.appendChild(fragment);
+      if (
+        typeof this.props.pageSize === "number" &&
+        data.length < this.props.pageSize
+      ) {
+        this.#hasMore = false;
+        if (bottomObserver) {
+          bottomObserver.textContent = "End of feed";
+          this.observer?.unobserve?.(bottomObserver);
+        }
+      } else if (bottomObserver) {
+        bottomObserver.textContent = "Bottom Observer";
+      }
+    } finally {
+      if (generation === this.#generation) {
+        this.#isLoading = false;
+        if (
+          this.#hasMore &&
+          bottomObserver &&
+          bottomObserver.textContent === "Loading"
+        ) {
+          bottomObserver.textContent = "Bottom Observer";
+        }
+      }
+    }
   }
 
   /**
