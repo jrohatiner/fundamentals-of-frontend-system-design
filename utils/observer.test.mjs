@@ -1,23 +1,13 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import http from "node:http";
-import os from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
+import {
+  findChromeBinary,
+  launchHeadlessChrome,
+  startStaticServer,
+  waitForCondition,
+} from "../tests/helpers/cdp-harness.mjs";
 
 import { intersectionObserver } from "./observer.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, "..");
-
-const MIME_TYPES = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".mjs": "text/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-};
 
 class MockElement {
   constructor(tagName = "div", id = "") {
@@ -462,207 +452,18 @@ describe("VirtualList consumer integration (5-2 and 5-6)", () => {
   });
 });
 
-function findChromeBinary() {
-  const candidates = [
-    process.env.CHROME_BIN,
-    "/usr/bin/google-chrome",
-    "/usr/bin/google-chrome-stable",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-  ].filter(Boolean);
-
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) {
-      return candidate;
-    }
-  }
-  return null;
-}
-
-function startStaticServer(rootDir) {
-  return new Promise((resolve, reject) => {
-    const server = http.createServer((req, res) => {
-      const urlPath = new URL(req.url, "http://127.0.0.1").pathname;
-      const resolvedPath = path.resolve(rootDir, `.${urlPath}`);
-      if (!resolvedPath.startsWith(rootDir) || !existsSync(resolvedPath)) {
-        res.writeHead(404);
-        res.end("Not found");
-        return;
-      }
-      const ext = path.extname(resolvedPath);
-      res.writeHead(200, {
-        "Content-Type": MIME_TYPES[ext] ?? "application/octet-stream",
-      });
-      res.end(readFileSync(resolvedPath));
-    });
-    server.on("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address();
-      resolve({ server, baseUrl: `http://127.0.0.1:${port}` });
-    });
-  });
-}
-
-async function launchHeadlessChrome(chromeBin) {
-  const userDataDir = mkdtempSync(
-    path.join(os.tmpdir(), "sync-observer-test-"),
-  );
-  const proc = spawn(
-    chromeBin,
-    [
-      "--headless",
-      "--no-sandbox",
-      "--disable-gpu",
-      "--disable-dev-shm-usage",
-      "--no-first-run",
-      "--no-default-browser-check",
-      `--user-data-dir=${userDataDir}`,
-      "--window-size=1280,800",
-      "--remote-debugging-port=0",
-      "about:blank",
-    ],
-    { stdio: ["ignore", "ignore", "pipe"], detached: true },
-  );
-
-  const debugPort = await new Promise((resolve, reject) => {
-    let stderr = "";
-    const timer = setTimeout(() => {
-      reject(
-        new Error(
-          `Timed out waiting for Chrome DevTools port. Stderr: ${stderr}`,
-        ),
-      );
-    }, 10_000);
-
-    proc.stderr.on("data", (chunk) => {
-      stderr += chunk.toString();
-      const match = stderr.match(
-        /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//,
-      );
-      if (match) {
-        clearTimeout(timer);
-        resolve(Number(match[1]));
-      }
-    });
-
-    proc.once("exit", (code) => {
-      clearTimeout(timer);
-      reject(
-        new Error(
-          `Chrome exited prematurely with code ${code}. Stderr: ${stderr}`,
-        ),
-      );
-    });
-  });
-
-  const targetsResponse = await fetch(
-    `http://127.0.0.1:${debugPort}/json/list`,
-  );
-  const targets = await targetsResponse.json();
-  const pageTarget = targets.find((target) => target.type === "page");
-  assert.ok(
-    pageTarget?.webSocketDebuggerUrl,
-    "Expected a debuggable page target",
-  );
-
-  const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener("open", resolve, { once: true });
-    ws.addEventListener("error", reject, { once: true });
-  });
-
-  let nextId = 1;
-  const pending = new Map();
-
-  ws.addEventListener("message", (event) => {
-    const message = JSON.parse(event.data);
-    if (message.id && pending.has(message.id)) {
-      const { resolve, reject } = pending.get(message.id);
-      pending.delete(message.id);
-      if (message.error) {
-        reject(new Error(message.error.message));
-      } else {
-        resolve(message.result);
-      }
-    }
-  });
-
-  function send(method, params = {}) {
-    const id = nextId++;
-    return new Promise((resolve, reject) => {
-      pending.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  }
-
-  async function evaluate(expression) {
-    const response = await send("Runtime.evaluate", {
-      expression,
-      awaitPromise: true,
-      returnByValue: true,
-    });
-    if (response.exceptionDetails) {
-      throw new Error(
-        response.exceptionDetails.exception?.description ??
-          response.exceptionDetails.text,
-      );
-    }
-    return response.result.value;
-  }
-
-  async function cleanup() {
-    try {
-      ws.close();
-    } catch {}
-    if (proc.exitCode === null) {
-      try {
-        process.kill(-proc.pid, "SIGKILL");
-      } catch {
-        proc.kill("SIGKILL");
-      }
-      await new Promise((resolve) => proc.once("exit", resolve));
-    }
-    proc.stderr.destroy();
-    rmSync(userDataDir, {
-      recursive: true,
-      force: true,
-      maxRetries: 10,
-      retryDelay: 100,
-    });
-  }
-
-  return { send, evaluate, cleanup };
-}
-
-async function waitForCondition(evaluate, predicateExpr, timeoutMs = 5_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const ok = await evaluate(`Boolean(${predicateExpr})`);
-    if (ok) {
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  throw new Error(`Timed out waiting for condition: ${predicateExpr}`);
-}
-
-const chromeBin = findChromeBinary();
+const chromeBin = findChromeBinary({ required: false });
 
 describe(
   "Browser E2E verification with real W3C IntersectionObserver",
   { skip: !chromeBin },
   () => {
     it("synchronously registers sentinels and triggers immediate mount intersections in 5-2 and 5-6", async (t) => {
-      const { server, baseUrl } = await startStaticServer(REPO_ROOT);
-      t.after(() => server.close());
+      const { baseUrl, close } = await startStaticServer();
+      t.after(() => close());
 
-      const chrome = await launchHeadlessChrome(chromeBin);
-      t.after(async () => {
-        await chrome.cleanup();
-      });
-
-      await chrome.send("Page.enable");
-      await chrome.send("Runtime.enable");
+      const chrome = await launchHeadlessChrome({ chromeBin });
+      t.after(() => chrome.cleanup());
 
       await chrome.send("Page.addScriptToEvaluateOnNewDocument", {
         source: `

@@ -27,6 +27,8 @@ export default [
     files: [
       "**/*.test.js",
       "**/*.test.mjs",
+      "tests/**/*.js",
+      "tests/**/*.mjs",
       "scripts/**/*.mjs",
       "eslint.config.mjs",
     ],
