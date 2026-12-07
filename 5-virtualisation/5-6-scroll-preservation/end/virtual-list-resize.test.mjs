@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import http from "node:http";
-import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import {
+  findChromeBinary,
+  launchHeadlessChrome,
+  startStaticServer,
+  waitForCondition,
+} from "../../../tests/cdp-harness.mjs";
 import { resizeObserver } from "../../../utils/observer.js";
 import { VirtualList as VirtualList56 } from "./virtual-list.js";
 import { VirtualList as VirtualList55 } from "../../5-5-top-observer/end/virtual-list.js";
@@ -441,157 +443,22 @@ describe("VirtualList dynamic ResizeObserver offset recalculation", () => {
   });
 });
 
-function findChromeBinary() {
-  const candidates = [
-    process.env.CHROME_BIN,
-    "/usr/bin/google-chrome",
-    "/usr/bin/google-chrome-stable",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  ].filter(Boolean);
-  return candidates.find((c) => existsSync(c)) ?? null;
-}
-
 describe("Browser integration: ResizeObserver text scaling, text spacing, and focus visibility", () => {
   it("prevents card overlap at 200% zoom + 1.4.12 spacing, keeps focused [Entry 20] unobstructed after 25-line edit in [Entry 19], and keeps 5-4-2/begin in normal flow", async (t) => {
-    const chromeBin = findChromeBinary();
+    const chromeBin = findChromeBinary({ required: false });
     if (!chromeBin) {
       t.skip("No Chrome/Chromium binary found");
       return;
     }
 
-    const mimeTypes = {
-      ".html": "text/html; charset=utf-8",
-      ".js": "text/javascript; charset=utf-8",
-      ".mjs": "text/javascript; charset=utf-8",
-      ".css": "text/css; charset=utf-8",
-    };
-    const server = http.createServer((req, res) => {
-      const urlPath = new URL(req.url, "http://127.0.0.1").pathname;
-      const filePath = path.resolve(REPO_ROOT, `.${urlPath}`);
-      if (!filePath.startsWith(REPO_ROOT) || !existsSync(filePath)) {
-        res.writeHead(404);
-        res.end("Not found");
-        return;
-      }
-      const ext = path.extname(filePath);
-      res.writeHead(200, {
-        "Content-Type": mimeTypes[ext] ?? "application/octet-stream",
-      });
-      res.end(readFileSync(filePath));
-    });
-    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-    t.after(() => {
-      server.closeAllConnections?.();
-      server.close();
-    });
-    const baseUrl = `http://127.0.0.1:${server.address().port}`;
-
-    const userDataDir = mkdtempSync(
-      path.join(os.tmpdir(), "virtual-list-resize-cdp-"),
-    );
-    const proc = spawn(
+    const { baseUrl } = await startStaticServer(REPO_ROOT, { t });
+    const { send, evaluate } = await launchHeadlessChrome({
       chromeBin,
-      [
-        "--headless",
-        "--no-sandbox",
-        "--disable-gpu",
-        "--disable-dev-shm-usage",
-        "--no-first-run",
-        `--user-data-dir=${userDataDir}`,
-        "--window-size=1280,800",
-        "--remote-debugging-port=0",
-        "about:blank",
-      ],
-      { stdio: ["ignore", "ignore", "pipe"], detached: true },
-    );
-    t.after(async () => {
-      if (proc.exitCode === null) {
-        try {
-          process.kill(-proc.pid, "SIGKILL");
-        } catch {
-          proc.kill("SIGKILL");
-        }
-        await new Promise((resolve) => proc.once("exit", resolve));
-      }
-      proc.stderr.destroy();
-      try {
-        rmSync(userDataDir, { recursive: true, force: true });
-      } catch {}
+      profilePrefix: "virtual-list-resize-cdp-",
+      t,
     });
-
-    const debugPort = await new Promise((resolve, reject) => {
-      let stderr = "";
-      const timer = setTimeout(
-        () => reject(new Error(`Timed out waiting for DevTools: ${stderr}`)),
-        10_000,
-      );
-      proc.stderr.on("data", (chunk) => {
-        stderr += chunk.toString();
-        const match = stderr.match(
-          /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//,
-        );
-        if (match) {
-          clearTimeout(timer);
-          resolve(Number(match[1]));
-        }
-      });
-    });
-
-    const targets = await (
-      await fetch(`http://127.0.0.1:${debugPort}/json/list`)
-    ).json();
-    const pageTarget = targets.find((x) => x.type === "page");
-    const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
-    await new Promise((resolve, reject) => {
-      ws.addEventListener("open", resolve, { once: true });
-      ws.addEventListener("error", reject, { once: true });
-    });
-    t.after(() => {
-      try {
-        ws.close();
-      } catch {}
-    });
-
-    let msgId = 1;
-    const pending = new Map();
-    ws.addEventListener("message", (ev) => {
-      const msg = JSON.parse(ev.data);
-      if (msg.id && pending.has(msg.id)) {
-        const { resolve, reject } = pending.get(msg.id);
-        pending.delete(msg.id);
-        msg.error ? reject(new Error(msg.error.message)) : resolve(msg.result);
-      }
-    });
-    const send = (method, params = {}) =>
-      new Promise((resolve, reject) => {
-        const id = msgId++;
-        pending.set(id, { resolve, reject });
-        ws.send(JSON.stringify({ id, method, params }));
-      });
-    const evaluate = async (expression) => {
-      const res = await send("Runtime.evaluate", {
-        expression,
-        awaitPromise: true,
-        returnByValue: true,
-      });
-      if (res.exceptionDetails) {
-        throw new Error(
-          res.exceptionDetails.exception?.description ??
-            res.exceptionDetails.text,
-        );
-      }
-      return res.result.value;
-    };
-    const waitFor = async (expr, timeout = 8000) => {
-      const deadline = Date.now() + timeout;
-      while (Date.now() < deadline) {
-        if (await evaluate(`Boolean(${expr})`)) return;
-        await new Promise((r) => setTimeout(r, 30));
-      }
-      throw new Error(`Timed out waiting for: ${expr}`);
-    };
+    const waitFor = (expr, timeout = 8000) =>
+      waitForCondition(evaluate, expr, timeout, 30);
     const waitTwoFrames = () =>
       evaluate(
         `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`,

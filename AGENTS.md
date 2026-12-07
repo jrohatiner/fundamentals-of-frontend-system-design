@@ -8,7 +8,7 @@ Exercises use native browser APIs, HTML, CSS, and ES modules without a bundler o
 
 ## Prerequisites & Local Setup
 
-- **Node.js**: Supported LTS versions (`18.x` or `20.x`; `>=18.18.0`).
+- **Node.js**: Active Node.js `22.x` LTS (`>=22.4.0`, required for native global `WebSocket` and `MockTimers` support).
 - **Install dependencies** from the repository root:
 
 ```bash
@@ -45,7 +45,7 @@ Run all validation commands from the repository root. These commands execute in 
 
 ## CI Parity & Contribution Guidelines
 
-- Pull requests targeting `main` and pushes to `main` automatically run `.github/workflows/pull-request-validation.yml` across Node.js `18.x` and `20.x`.
+- Pull requests targeting `main` and pushes to `main` automatically run `.github/workflows/pull-request-validation.yml` on Node.js `22.x` LTS.
 - Consecutive pushes to an open pull request automatically cancel superseded in-progress workflow runs.
 - Preserve the zero-bundler workshop design: exercises in `begin/` and `end/` directories must continue to work directly in modern browsers using standard ES modules.
 - Always verify `npm run validate` exits with code `0` and leaves `git status` clean before opening or updating a pull request.
@@ -102,7 +102,7 @@ npx prettier --write .
 
 ### 3. Guidance for Missing Python or Node.js Environments
 
-- **No Node.js installed**: `pre-commit` automatically provisions an isolated Node.js runtime via `nodeenv` the first time the `prettier` hook runs, so `pre-commit run --all-files` works even without a global `node` or `npx` installation. If you also want standalone `npx prettier` or `node --test`, install Node.js LTS (>= 18) from [nodejs.org](https://nodejs.org/) or via `nvm install --lts`.
+- **No Node.js installed**: `pre-commit` automatically provisions an isolated Node.js runtime via `nodeenv` the first time the `prettier` hook runs, so `pre-commit run --all-files` works even without a global `node` or `npx` installation. If you also want standalone `npx prettier`, `npm test`, or `node --test`, install Node.js `22.x` LTS (`>=22.4.0`) from [nodejs.org](https://nodejs.org/) or via `nvm install 22`.
 - **No Python installed**: Install Python 3 (>= 3.9) from [python.org](https://www.python.org/downloads/) or your system package manager (`brew install python`, `apt install python3 python3-pip`) so `pre-commit` can be installed. If Python cannot be installed temporarily, run `npx prettier --check .` and verify that modified text files have no trailing whitespace and end with a single `\n` before committing.
 
 ### 4. Non-Text Assets and Unsupported File Extensions
@@ -114,10 +114,16 @@ Binary assets and plain-text files without Prettier parsers are listed in `.pret
 
 ## Running Automated Tests
 
-Execute the Node.js unit test suites using the built-in test runner:
+Execute all 10 unit and headless Chrome integration test suites using Node.js `22.x` LTS (`>=22.4.0`):
 
 ```bash
-node --test 5-virtualisation/5-6-scroll-preservation/end/virtual-list.test.js 5-virtualisation/5-6-scroll-preservation/end/virtual-list.test.mjs
+npm test
+```
+
+`npm test` runs `node --test --test-concurrency=1` so browser suites share headless Chrome cleanly without exhausting resources. You can also run an individual test file directly:
+
+```bash
+node --test 5-virtualisation/5-6-scroll-preservation/end/virtual-list.test.js
 ```
 
 # AGENTS.md
