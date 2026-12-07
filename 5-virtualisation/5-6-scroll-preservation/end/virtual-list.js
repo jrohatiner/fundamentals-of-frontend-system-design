@@ -76,6 +76,7 @@ export class VirtualList {
   #cardSizes = new WeakMap();
   #rafId = null;
   #minContainerHeight = 0;
+  #partialCount = 0;
 
   get hasMore() {
     return this.#hasMore;
@@ -111,6 +112,7 @@ export class VirtualList {
     this.poolLimit = this.props.pageSize * 2;
     this.#hasMore = true;
     this.#isLoading = false;
+    this.#partialCount = 0;
     this.observer = null;
   }
 
@@ -139,6 +141,7 @@ export class VirtualList {
     this.#hasMore = true;
     this.#isLoading = false;
     this.#minContainerHeight = 0;
+    this.#partialCount = 0;
     this.root.innerHTML = this.toHTML();
     this.#effect();
   }
@@ -358,11 +361,9 @@ export class VirtualList {
         if (bottomObserver) {
           this.observer?.unobserve?.(bottomObserver);
         }
-        if (this.pool.length >= this.poolLimit) {
-          return;
-        }
       }
       this.end++;
+      let count = data.length;
       if (this.pool.length < this.poolLimit) {
         const fragment = new DocumentFragment();
         const elements = data.map((datum) => this.props.getTemplate(datum));
@@ -371,16 +372,24 @@ export class VirtualList {
         list.appendChild(fragment);
         elements.forEach((el) => this.#resizeObserver?.observe(el));
       } else {
+        const recycleCount = Math.min(
+          data.length,
+          this.props.pageSize,
+          this.pool.length,
+        );
         const [unchanged, recycled] = [
-          this.pool.slice(this.props.pageSize, this.pool.length),
-          this.pool.slice(0, this.props.pageSize),
+          this.pool.slice(recycleCount, this.pool.length),
+          this.pool.slice(0, recycleCount),
         ];
         this.#blurActiveInRecycled(recycled);
         this.pool = [...unchanged, ...recycled];
         this.#updateData(recycled, data);
         this.start++;
+        this.#partialCount =
+          recycleCount < this.props.pageSize ? recycleCount : 0;
+        count = recycleCount;
       }
-      this.#updateElement("down");
+      this.#updateElement("down", count);
       const syncedHeight = syncContainerHeight(container);
       if (syncedHeight > 0) {
         this.#minContainerHeight = syncedHeight;
@@ -406,20 +415,19 @@ export class VirtualList {
         return;
       }
       this.start--;
-      const recycleCount = Math.min(
-        data.length,
-        this.props.pageSize,
-        this.pool.length,
-      );
+      const targetCount =
+        this.#partialCount > 0 ? this.#partialCount : this.props.pageSize;
+      const recycleCount = Math.min(targetCount, data.length, this.pool.length);
       const [recycled, unchanged] = [
         this.pool.slice(this.pool.length - recycleCount, this.pool.length),
         this.pool.slice(0, this.pool.length - recycleCount),
       ];
       this.#blurActiveInRecycled(recycled);
       this.pool = [...recycled, ...unchanged];
-      this.#updateData(recycled, data);
+      this.#updateData(recycled, data.slice(0, recycleCount));
       const { anchorDelta, topY } = this.#updateElement("up", recycleCount);
       this.end--;
+      this.#partialCount = 0;
       const wasExhausted = !this.#hasMore;
       this.#hasMore = true;
       if (wasExhausted) {
@@ -505,7 +513,7 @@ export class VirtualList {
     const shouldTransform = this.pool.map((el) => Boolean(el.style.transform));
 
     const lastIndex = this.pool.length - 1;
-    const recycledStart = this.pool.length - this.props.pageSize;
+    const recycledStart = this.pool.length - count;
     const isPoolFull =
       this.pool.length >= this.poolLimit &&
       recycledStart > 0 &&

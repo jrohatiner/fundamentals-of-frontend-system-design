@@ -357,6 +357,186 @@ describe("VirtualList DOM allocation and recycling", () => {
     assert.equal(getStats().fragmentAllocations, 2);
     assert.equal(getStats().updateTemplateCalls, 0);
   });
+
+  it("recycles partial final pages with zero extra allocations and restores alignment across round-trip scrolls for 21, 25, and 35 items", async () => {
+    const cases = [
+      { totalItems: 21, partialSize: 1, fullPages: 2 },
+      { totalItems: 25, partialSize: 5, fullPages: 2 },
+      { totalItems: 35, partialSize: 5, fullPages: 3 },
+    ];
+
+    for (const { totalItems, partialSize, fullPages } of cases) {
+      dom = setupMockDOM();
+      const customPageSize = 10;
+      const poolLimit = customPageSize * 2;
+      let getTemplateCalls = 0;
+      let updateTemplateCalls = 0;
+
+      const allItems = Array.from({ length: totalItems }, (_, idx) => ({
+        id: idx,
+        title: `Entry ${idx}`,
+      }));
+      const pages = Array.from(
+        { length: Math.ceil(totalItems / customPageSize) },
+        (_, pageIdx) =>
+          allItems.slice(
+            pageIdx * customPageSize,
+            (pageIdx + 1) * customPageSize,
+          ),
+      );
+
+      const virtualList = new VirtualList(dom.root, {
+        getPage: async (page) =>
+          page >= 0 && page < pages.length ? pages[page] : [],
+        getTemplate: (datum) => {
+          getTemplateCalls++;
+          const el = new MockElement("article");
+          el.textContent = datum.title;
+          return el;
+        },
+        updateTemplate: (element, datum) => {
+          updateTemplateCalls++;
+          element.textContent = datum.title;
+        },
+        pageSize: customPageSize,
+      });
+      virtualList.render();
+
+      // Scroll through all full pages and the trailing partial page
+      for (let p = 0; p < pages.length; p++) {
+        await dom.triggerBottom();
+      }
+
+      assert.equal(
+        getTemplateCalls,
+        poolLimit,
+        `${totalItems} items: getTemplate must stay capped at poolLimit`,
+      );
+      assert.equal(
+        MockDocumentFragment.allocationCount,
+        2,
+        `${totalItems} items: DocumentFragment allocations must stay capped at 2`,
+      );
+      assert.equal(
+        dom.elementsById.get("virtual-list").children.length,
+        poolLimit,
+        `${totalItems} items: mounted DOM count must stay capped at poolLimit`,
+      );
+      assert.equal(virtualList.pool.length, poolLimit);
+      assert.equal(virtualList.hasMore, false);
+      assert.equal(virtualList.end, pages.length);
+      assert.equal(virtualList.start, fullPages - 1);
+
+      const expectedTrailingTitles = Array.from(
+        { length: poolLimit },
+        (_, idx) => `Entry ${totalItems - poolLimit + idx}`,
+      );
+      assert.deepEqual(
+        virtualList.pool.map((el) => el.textContent),
+        expectedTrailingTitles,
+        `${totalItems} items: pool must end on the final item`,
+      );
+
+      // Scroll back up to start = 0, verifying full page alignment is restored on the first upward step
+      let expectedStart = virtualList.start;
+      while (expectedStart > 0) {
+        await dom.triggerTop();
+        expectedStart--;
+        assert.equal(virtualList.start, expectedStart);
+        assert.equal(virtualList.end, expectedStart + 2);
+        assert.equal(virtualList.hasMore, true);
+        assert.deepEqual(
+          virtualList.pool.map((el) => el.textContent),
+          Array.from(
+            { length: poolLimit },
+            (_, idx) => `Entry ${expectedStart * customPageSize + idx}`,
+          ),
+          `${totalItems} items: upward scroll to start=${expectedStart} must restore full page alignment`,
+        );
+      }
+
+      // Scroll back down to the partial final page to confirm round-trip stability
+      while (virtualList.hasMore) {
+        await dom.triggerBottom();
+      }
+      assert.deepEqual(
+        virtualList.pool.map((el) => el.textContent),
+        expectedTrailingTitles,
+        `${totalItems} items: round-trip downward scroll must reach all trailing items`,
+      );
+      assert.equal(getTemplateCalls, poolLimit);
+      assert.equal(MockDocumentFragment.allocationCount, 2);
+      assert.ok(updateTemplateCalls >= partialSize * 3);
+    }
+  });
+
+  it("preserves partial-page alignment state when getPage rejects during upward scroll and succeeds on retry", async () => {
+    dom = setupMockDOM();
+    const customPageSize = 10;
+    const totalItems = 25;
+    let failNextTop = false;
+
+    const pages = Array.from({ length: 3 }, (_, pageIdx) =>
+      Array.from(
+        {
+          length: Math.min(
+            customPageSize,
+            totalItems - pageIdx * customPageSize,
+          ),
+        },
+        (__, itemIdx) => ({
+          id: pageIdx * customPageSize + itemIdx,
+          title: `Entry ${pageIdx * customPageSize + itemIdx}`,
+        }),
+      ),
+    );
+
+    const virtualList = new VirtualList(dom.root, {
+      getPage: async (page) => {
+        if (failNextTop) {
+          failNextTop = false;
+          throw new Error("Transient top fetch error");
+        }
+        return pages[page] ?? [];
+      },
+      getTemplate: (datum) => {
+        const el = new MockElement("article");
+        el.textContent = datum.title;
+        return el;
+      },
+      updateTemplate: (element, datum) => {
+        element.textContent = datum.title;
+      },
+      pageSize: customPageSize,
+    });
+    virtualList.render();
+
+    await dom.triggerBottom(); // page 0 (10)
+    await dom.triggerBottom(); // page 1 (10)
+    await dom.triggerBottom(); // page 2 (5) -> pool holds Entries 5..24
+    assert.equal(virtualList.start, 1);
+    assert.equal(virtualList.end, 3);
+
+    // Fail the upward scroll fetch; state must remain intact
+    failNextTop = true;
+    await dom.triggerTop();
+    assert.equal(virtualList.start, 1);
+    assert.equal(virtualList.end, 3);
+    assert.deepEqual(
+      virtualList.pool.map((el) => el.textContent),
+      Array.from({ length: 20 }, (_, idx) => `Entry ${5 + idx}`),
+    );
+
+    // Retry upward scroll; must still recycle 5 items and restore Entries 0..19
+    await dom.triggerTop();
+    assert.equal(virtualList.start, 0);
+    assert.equal(virtualList.end, 2);
+    assert.equal(virtualList.hasMore, true);
+    assert.deepEqual(
+      virtualList.pool.map((el) => el.textContent),
+      Array.from({ length: 20 }, (_, idx) => `Entry ${idx}`),
+    );
+  });
 });
 
 describe("VirtualList in-flight pagination lock", () => {
